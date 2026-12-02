@@ -2,24 +2,28 @@ name: tg-bot
 
 on:
   schedule:
-    - cron: "*/5 * * * *"
+    - cron: "23 * * * *"
   workflow_dispatch:
   push:
     paths:
       - "bot/**"
       - ".github/workflows/bot.yml"
+  workflow_run:
+    workflows: [tg-bot]
+    types: [completed]
 
 concurrency:
   group: tg-bot
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 permissions:
   contents: write
 
 jobs:
   poll:
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 6
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -28,11 +32,13 @@ jobs:
           cache: pip
       - name: Deps
         run: pip install pyyaml pillow
-      - name: Poll and answer
+      - name: Poll and answer (длинный непрерывный поллинг)
         env:
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          BOT_POLL_SECONDS: "3300"
         run: python bot/bot.py
       - name: Save payments and referrals
+        if: always()
         run: |
           git config user.name "content-bot"
           git config user.email "actions@users.noreply.github.com"
@@ -42,4 +48,5 @@ jobs:
           git pull --rebase origin main -q || true
           git push origin main -q
 
-# v4: cancel-in-progress=false (раны не убивают поллинг), брендинг 1 раз в день
+# v5: непрерывный бот — длинный поллинг 55 мин + самоперезапуск через workflow_run,
+# часовой крон как страховка; данные сохраняются и изнутри бота.

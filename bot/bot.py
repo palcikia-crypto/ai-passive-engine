@@ -19,8 +19,9 @@ except ImportError:
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, "data")
 API = "https://api.telegram.org/bot{token}/{method}"
-POLL_SECONDS = 25
-RUN_SECONDS = 200
+POLL_SECONDS = 50
+RUN_SECONDS = int(os.environ.get("BOT_POLL_SECONDS") or 3300)
+SAVE_INTERVAL = 300
 SUB_DAYS = 30
 
 SCHEMES = [
@@ -92,6 +93,8 @@ def save_json(name, data):
     os.makedirs(DATA, exist_ok=True)
     with open(os.path.join(DATA, name), "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=1)
+    if name != "brand_stamp.json":
+        open(os.path.join(DATA, ".dirty"), "w").write("1")
 
 
 def subscribers():
@@ -132,7 +135,7 @@ def api(token, method, **params):
         data=json.dumps(params).encode("utf-8"),
         headers={"Content-Type": "application/json"},
     )
-    with urllib.request.urlopen(req, timeout=35) as r:
+    with urllib.request.urlopen(req, timeout=60) as r:
         return json.loads(r.read().decode("utf-8"))
 
 
@@ -440,6 +443,26 @@ def handle_update(update, token, send):
     send_menu(chat_id, send, partner)
 
 
+def _git_save_data():
+    try:
+        import subprocess
+        env = dict(os.environ)
+        subprocess.run(["git", "config", "user.name", "content-bot"], cwd=ROOT)
+        subprocess.run(["git", "config", "user.email", "actions@users.noreply.github.com"], cwd=ROOT)
+        subprocess.run(["git", "add", "data/"], cwd=ROOT)
+        r = subprocess.run(["git", "diff", "--cached", "--quiet"], cwd=ROOT)
+        if r.returncode == 0:
+            os.remove(os.path.join(DATA, ".dirty"))
+            return
+        subprocess.run(["git", "commit", "-m", "bot: подписчики и рефералы", "-q"], cwd=ROOT)
+        subprocess.run(["git", "pull", "--rebase", "origin", "main", "-q"], cwd=ROOT, env=env)
+        subprocess.run(["git", "push", "origin", "main", "-q"], cwd=ROOT, env=env)
+        os.remove(os.path.join(DATA, ".dirty"))
+        print("данные сохранены в git")
+    except Exception as e:
+        print("git save:", str(e)[:120])
+
+
 def main():
     token = os.environ.get("TG_BOT_TOKEN")
     if not token:
@@ -470,10 +493,11 @@ def main():
     print("Бот:", me.get("result", {}).get("username"))
 
     offset = 0
+    last_save = time.time()
     deadline = time.time() + RUN_SECONDS
     while time.time() < deadline:
         try:
-            r = api(token, "getUpdates", offset=offset, timeout=POLL_SECONDS - 5,
+            r = api(token, "getUpdates", offset=offset, timeout=POLL_SECONDS,
                     allowed_updates=["message", "callback_query",
                                      "pre_checkout_query"])
         except Exception as e:
@@ -486,6 +510,10 @@ def main():
                 handle_update(u, token, send)
             except Exception as e:
                 print("update:", str(e)[:160])
+        if os.path.exists(os.path.join(DATA, ".dirty")) \
+                and time.time() - last_save > SAVE_INTERVAL:
+            _git_save_data()
+            last_save = time.time()
 
 
 if __name__ == "__main__":
