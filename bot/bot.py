@@ -1,35 +1,83 @@
 """
-Бот-презентация "Контент-машина": /start, /partner, /subscribe + партнёрка.
-Работает на GitHub Actions по крону: long-polling ~3.5 минуты за запуск.
+Бот-презентация "Контент-машина": /start, /partner, /subscribe (оплата Stars),
+/deploy, рефералка. Работает на GitHub Actions по крону: long-polling ~3.5 мин.
 Токен: секрет TG_BOT_TOKEN. Конфиг: brain/topics.yaml (config.partner).
 """
 
 import json
 import os
-import sys
 import time
-import urllib.parse
 import urllib.request
 
 import yaml
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DATA = os.path.join(ROOT, "data")
 API = "https://api.telegram.org/bot{token}/{method}"
 POLL_SECONDS = 25
 RUN_SECONDS = 200
+SUB_DAYS = 30
 
 
-def load_partner():
+def load_cfg():
     with open(os.path.join(ROOT, "brain", "topics.yaml"), encoding="utf-8") as f:
         cfg = yaml.safe_load(f).get("config", {})
     return cfg.get("partner") or {}, cfg.get("buttons") or [], cfg.get("watermark") or ""
 
 
+def load_json(name, default):
+    path = os.path.join(DATA, name)
+    if os.path.exists(path):
+        try:
+            with open(path, encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            pass
+    return default
+
+
+def save_json(name, data):
+    os.makedirs(DATA, exist_ok=True)
+    with open(os.path.join(DATA, name), "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=1)
+
+
+def subscribers():
+    return load_json("subscribers.json", {})
+
+
+def is_subscribed(user_id):
+    rec = subscribers().get(str(user_id)) or {}
+    return rec.get("paid_until", 0) > time.time()
+
+
+def add_subscriber(user_id, username, stars, charge_id):
+    subs = subscribers()
+    base = max(int(subs.get(str(user_id), {}).get("paid_until", 0)), time.time())
+    subs[str(user_id)] = {
+        "username": username or "",
+        "stars": stars,
+        "charge_id": charge_id,
+        "paid_at": int(time.time()),
+        "paid_until": int(base + SUB_DAYS * 86400),
+    }
+    save_json("subscribers.json", subs)
+
+
+def add_referral(user_id, username, payload):
+    refs = load_json("referrals.json", [])
+    uid = str(user_id)
+    if any(r.get("user_id") == uid for r in refs):
+        return
+    refs.append({"user_id": uid, "username": username or "",
+                 "from": payload, "at": int(time.time())})
+    save_json("referrals.json", refs)
+
+
 def api(token, method, **params):
-    data = json.dumps(params).encode("utf-8")
     req = urllib.request.Request(
         API.format(token=token, method=method),
-        data=data,
+        data=json.dumps(params).encode("utf-8"),
         headers={"Content-Type": "application/json"},
     )
     with urllib.request.urlopen(req, timeout=35) as r:
@@ -41,16 +89,38 @@ def kb(rows):
         [{"text": b["text"], "url": b["url"]} if b.get("url")
          else {"text": b["text"], "callback_data": b["callback"]} for b in row]
         for row in rows
-    ]})
+    ]}, ensure_ascii=False)
+
+
+def deploy_text():
+    return (
+        "🛠 <b>Такая же машина — для твоего канала</b>\n\n"
+        "3 шага, всё бесплатно:\n"
+        "1️⃣ Сделай fork репозитория контент-машины\n"
+        "2️⃣ В настройках добавь секреты: токен бота и id канала\n"
+        "3️⃣ Включи Actions — посты, постеры и Shorts с озвучкой пойдут сами\n\n"
+        "Бота-презентацию с партнёркой и приёмом оплаты ты уже видишь — "
+        "он работает на бесплатном GitHub Actions.\n\n"
+        "Скажи «хочу» — и пришлю пошаговую инструкцию с ссылками."
+    )
 
 
 def handle_update(update, token, send):
-    partner, buttons, _wm = load_partner()
+    partner, buttons, _wm = load_cfg()
     bot_user = partner.get("bot_username") or "placeholder_bot"
     price = partner.get("sub_price") or "149 ₽/мес"
     period = partner.get("sub_period") or "30 дней"
     share = partner.get("partner_share") or "30%"
     channel = partner.get("channel_url") or "https://t.me/placeholder_link"
+    stars = int(partner.get("sub_stars") or 100)
+
+    if update.get("pre_checkout_query"):
+        try:
+            api(token, "answerPreCheckoutQuery",
+                pre_checkout_query_id=update["pre_checkout_query"]["id"], ok=True)
+        except Exception:
+            pass
+        return
 
     msg = update.get("message") or {}
     cb = update.get("callback_query") or {}
@@ -59,67 +129,103 @@ def handle_update(update, token, send):
         return
     text = (msg.get("text") or "").strip()
     data = cb.get("data") or ""
+    frm = msg.get("from") or cb.get("from") or {}
+    username = frm.get("username") or ""
 
-    try:
-        if cb:
+    if cb:
+        try:
             api(token, "answerCallbackQuery", callback_query_id=cb.get("id"))
-    except Exception:
-        pass
+        except Exception:
+            pass
+
+    pay = msg.get("successful_payment")
+    if pay:
+        add_subscriber(chat_id, username, pay.get("total_amount", stars),
+                       pay.get("telegram_payment_charge_id", ""))
+        try:
+            api(token, "sendMessage", chat_id=chat_id, parse_mode="HTML",
+                text="✅ <b>Оплата получена</b> — подписка активна " + str(SUB_DAYS) + " дней.\n\n"
+                     "Дальше открой /deploy — соберу тебе такую же контент-машину "
+                     "под твой канал. Спасибо! ⭐")
+        except Exception:
+            pass
+        return
+
+    if data == "deploy" or text.startswith("/deploy"):
+        if is_subscribed(chat_id):
+            send(chat_id, deploy_text(),
+                 kb([[{"text": "📢 Открыть канал", "url": channel}]]))
+        else:
+            send(chat_id,
+                 "🛠 Инструкция открывается после подписки (" + price + ").\n"
+                 "Подписка окупается с первого же партнёра: ты получаешь " + share
+                 + " с каждой продажи.",
+                 kb([[{"text": "⭐ Оплатить — " + price, "callback": "subscribe"}]]))
+        return
 
     if data == "partner" or text.startswith("/partner"):
         body = (
             "🤝 <b>Партнёрская программа</b>\n\n"
             "Продвигай Контент-машину и получай <b>" + share + "</b> с каждой "
             "проданной подписки.\n\n"
-            "• Твоя ссылка: <code>https://t.me/" + bot_user + "?start=partner</code>\n"
+            "• Твоя ссылка: <code>https://t.me/" + bot_user + "?start=ref_"
+            + (username or "partner") + "</code>\n"
             "• Каждый, кто зайдёт по ней и оформит подписку — твой клиент\n"
-            "• Выплаты по договорённости\n\n"
-            "Подписка стоит " + price + " — продать её легко: просто покажи канал."
+            "• Подписка стоит " + price + " — продать её легко: просто покажи канал\n"
+            "• Твои рефералы фиксируются автоматически"
         )
-        markup = kb([[{"text": "⭐ Оформить подписку — " + price, "callback": "subscribe"}],
-                     [{"text": "📢 Открыть канал", "url": channel}]])
-        send(chat_id, body, markup)
+        send(chat_id, body,
+             kb([[{"text": "⭐ Оформить подписку — " + price, "callback": "subscribe"}],
+                 [{"text": "📢 Открыть канал", "url": channel}]]))
         return
 
     if data == "subscribe" or text.startswith("/subscribe"):
-        body = (
-            "⭐ <b>Подписка на Контент-машину</b>\n\n"
-            "Что входит:\n"
-            "• Посты и Shorts-видео на автопилоте — каждый день\n"
-            "• Свой премиум-дизайн: постеры, нейро-фоны, субтитры\n"
-            "• Кнопки-ссылки и партнёрские ссылки под каждым постом\n"
-            "• Готовая связка: канал + бот + контент\n\n"
-            "💰 Цена: <b>" + price + "</b> (" + period + ")\n\n"
-            "Хочешь бесплатно? Стань партнёром и получай " + share + " с продаж."
-        )
-        markup = kb([[{"text": "🤝 Стать партнёром", "callback": "partner"}],
-                     [{"text": "📢 Открыть канал", "url": channel}]])
-        send(chat_id, body, markup)
+        try:
+            api(token, "sendInvoice",
+                title="Подписка на Контент-машину",
+                description="Посты + Shorts-видео на автопилоте, " + period,
+                payload="sub_" + str(chat_id),
+                currency="XTR",
+                prices=[{"label": "Подписка " + period, "amount": stars}])
+            send(chat_id, "⭐ Подписка: <b>" + price + "</b> (" + period + ").\n"
+                 "Оплати звёздами в открывшемся счёте — доступ к /deploy сразу после оплаты.")
+        except Exception as e:
+            send(chat_id, "⭐ Подписка: <b>" + price + "</b> (" + period + ").\n"
+                 "Оплата звёздами временно недоступна (" + str(e)[:60] + ") — напиши владельцу бота.")
         return
 
-    start_payload = ""
+    payload = ""
     if text.startswith("/start"):
-        start_payload = text.split(" ", 1)[1] if " " in text else ""
-    if start_payload == "partner":
-        handle_update({"message": {"chat": {"id": chat_id}, "text": "/partner"}}, token, send)
-        return
+        payload = text.split(" ", 1)[1] if " " in text else ""
+    if payload:
+        add_referral(chat_id, username, payload)
+        if payload.startswith("ref_"):
+            pass
+        elif payload == "partner":
+            handle_update({"message": {"chat": {"id": chat_id}, "text": "/partner",
+                                       "from": frm}}, token, send)
+            return
 
     body = (
         "🤖 <b>Контент-машина</b> — канал, который работает сам.\n\n"
         "Каждый день: новый пост и вертикальное видео с русской озвучкой, "
         "премиум-дизайном и кнопками — всё генерируется автоматически.\n\n"
         "Внутри:\n"
-        "• ⚡ Темы: ИИ, автоматизация, пассивный доход\n"
+        "• ⚡ ИИ, автоматизация, пассивный доход\n"
         "• 🎬 Shorts с голосом, субтитрами и постер-интро\n"
-        "• 💰 Монетизация: подписка + партнёрка\n\n"
-        "Выбирай:"
+        "• 💰 Монетизация: подписка " + price + " + партнёрка " + share + "\n\n"
+        "Хочешь такую же для своего канала? Жми 🛠"
     )
-    markup = kb([
-        [{"text": "📢 Открыть канал", "url": channel}],
-        [{"text": "⭐ Подписка — " + price, "callback": "subscribe"},
-         {"text": "🤝 Партнёрка", "callback": "partner"}],
-    ])
-    send(chat_id, body, markup)
+    send(chat_id, body,
+         kb([
+             [{"text": "📢 Открыть канал", "url": channel}],
+             [{"text": "⭐ Подписка — " + price, "callback": "subscribe"},
+              {"text": "🤝 Партнёрка", "callback": "partner"}],
+             [{"text": "🛠 Хочу себе такое", "callback": "deploy"}],
+             [{"text": "📣 Поделиться ботом",
+               "url": "https://t.me/share/url?url=https://t.me/" + bot_user
+                      + "&text=Контент-машина: канал на автопилоте"}]],
+         ))
 
 
 def main():
@@ -144,7 +250,8 @@ def main():
     while time.time() < deadline:
         try:
             r = api(token, "getUpdates", offset=offset, timeout=POLL_SECONDS - 5,
-                    allowed_updates=["message", "callback_query"])
+                    allowed_updates=["message", "callback_query",
+                                     "pre_checkout_query"])
         except Exception as e:
             print("getUpdates:", str(e)[:120])
             time.sleep(3)
