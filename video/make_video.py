@@ -360,6 +360,8 @@ def audio_duration(path):
 
 def make_voice(ffmpeg, text, preferred, path):
     """preferred может обновляться между сценами: голос "липнет" к первому удачному."""
+    if preferred not in VOICES:
+        preferred = VOICES[0]
     for voice in [preferred] + [v for v in VOICES if v != preferred]:
         for attempt in range(3):
             try:
