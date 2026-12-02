@@ -4,6 +4,9 @@ on:
   schedule:
     - cron: "0 9 * * *"   # каждый день в 09:00 UTC
   workflow_dispatch:       # ручной запуск из вкладки Actions
+  push:
+    paths:
+      - "brain/topics.yaml"   # добавил темы -> сразу публикуем
 
 permissions:
   contents: write
@@ -46,5 +49,6 @@ jobs:
             echo "Nothing to commit"
           else
             git commit -m "content: daily run $(date -u +%F)"
+            git pull --rebase origin main
             git push
           fi
