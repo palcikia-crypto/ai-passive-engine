@@ -32,7 +32,9 @@ SHOT_STYLES = [
     "dramatic low-angle shot, moody lighting",
     "overhead top-down view, clean composition",
 ]
-STYLE = ", vertical composition, highly detailed, cinematic lighting, digital art"
+STYLE = (", premium business aesthetic, elegant corporate style, dark navy and gold"
+         " color palette, professional photography, vertical composition, highly"
+         " detailed, cinematic lighting, no text, no letters")
 
 
 def find_ffmpeg():
@@ -196,28 +198,57 @@ def commons_photo(query, path, size, seed):
 
 
 def make_designed_bg(path, size, seed):
-    """Премиальный motion-design фон: глубокий градиент + геометрия."""
-    from PIL import Image, ImageDraw
+    """Премиальный motion-design фон: глубокий градиент, золотое свечение, стекло, виньетка."""
+    from PIL import Image, ImageDraw, ImageFilter
     w, h = size
-    top = (16 + (seed * 9) % 14, 18 + (seed * 13) % 18, 30 + (seed * 21) % 30)
-    bot = (10, 10, 16)
+    top = (14 + (seed * 7) % 10, 18 + (seed * 11) % 12, 30 + (seed * 19) % 22)
+    bot = (7, 9, 15)
     img = Image.new("RGB", (w, h), top)
     d = ImageDraw.Draw(img)
     for y in range(h):
         t = y / h
         d.line([(0, y), (w, y)], fill=tuple(int(top[i] * (1 - t) + bot[i] * t) for i in range(3)))
+
     ov = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     od = ImageDraw.Draw(ov)
-    for k in range(3):
-        r = int(w * (0.5 + 0.25 * k))
-        x = int(w * (0.15 + 0.3 * k)) - r // 2
-        y = int(h * (0.25 + 0.22 * ((seed + k) % 3))) - r // 2
-        od.ellipse([x, y, x + r, y + r], fill=(255, 255, 255, 14))
-    step = max(40, w // 14)
+    gx = w if seed % 2 else 0
+    gy = int(h * (0.12 + 0.1 * (seed % 3)))
+    r = int(w * 0.9)
+    od.ellipse([gx - r, gy - r, gx + r, gy + r], fill=(196, 158, 66, 26))
+    ax = 0 if seed % 2 else w
+    ay = int(h * (0.72 + 0.08 * ((seed + 1) % 3)))
+    od.ellipse([ax - r, ay - r, ax + r, ay + r], fill=(58, 110, 220, 22))
+    ov = ov.filter(ImageFilter.GaussianBlur(w // 10))
+    img = Image.alpha_composite(img.convert("RGBA"), ov)
+
+    lines_l = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    ld = ImageDraw.Draw(lines_l)
+    step = max(48, w // 12)
     for x in range(-h, w + h, step):
-        od.line([(x, 0), (x + h, h)], fill=(255, 255, 255, 6), width=2)
-    img = Image.alpha_composite(img.convert("RGBA"), ov).convert("RGB")
-    img.save(path, "JPEG", quality=90)
+        ld.line([(x, 0), (x + h, h)], fill=(255, 255, 255, 7), width=2)
+    px0, py0 = int(w * 0.08), int(h * 0.62)
+    pw, ph = int(w * 0.84), int(h * 0.16)
+    ld.rounded_rectangle([px0, py0, px0 + pw, py0 + ph],
+                         radius=ph // 5, fill=(255, 255, 255, 12),
+                         outline=(212, 175, 55, 60), width=2)
+    img = Image.alpha_composite(img, lines_l.filter(ImageFilter.GaussianBlur(1)))
+
+    vw, vh = 48, 84
+    vig = Image.new("L", (vw, vh), 0)
+    vd = ImageDraw.Draw(vig)
+    vd.ellipse([vw // 5, vh // 5, vw - vw // 5, vh - vh // 5], fill=255)
+    vig = vig.filter(ImageFilter.GaussianBlur(vw // 8)).resize((w, h))
+    vig = vig.point(lambda v: 165 - v)
+    black = Image.new("RGBA", (w, h), (0, 0, 0, 255))
+    img = Image.composite(black, img, vig)
+
+    try:
+        noise = Image.effect_noise((w, h), 14).convert("L")
+        img = Image.blend(img.convert("RGB"),
+                          Image.merge("RGB", (noise, noise, noise)), 0.03)
+    except Exception:
+        pass
+    img.convert("RGB").save(path, "JPEG", quality=90)
     return True
 
 
@@ -358,7 +389,7 @@ def _wrap(draw, text, font, max_w):
 
 
 def draw_caption(img, text, zone):
-    """Текст с чёрной обводкой на полупрозрачной плашке. zone: 'top' | 'bottom'."""
+    """Текст на премиальной плашке с золотым акцент-баром. zone: 'top' | 'bottom'."""
     if not (text and text.strip()):
         return img
     from PIL import Image, ImageDraw
@@ -379,7 +410,10 @@ def draw_caption(img, text, zone):
     pad = int(px * 0.55)
     d.rounded_rectangle(
         [x0 - pad, y - pad, w - x0 + pad, y + total + pad],
-        radius=px // 2, fill=(10, 10, 14, 110))
+        radius=px // 2, fill=(8, 10, 18, 135))
+    d.rounded_rectangle(
+        [x0 - pad, y - pad, x0 - pad + max(6, px // 5), y + total + pad],
+        radius=px // 6, fill=(212, 175, 55, 235))
     yy = y
     for line in lines:
         lw = d.textlength(line, font=font)
@@ -402,33 +436,52 @@ def queue_background(i, bg_path):
 
 
 def make_endcard(path, size, cfg):
-    """Концевая заставка: призыв подписаться + ссылка. Всегда аккуратная."""
-    from PIL import Image, ImageDraw
+    """Концевая заставка-премиум: градиент, золотые линии, свечение, призыв."""
+    from PIL import Image, ImageDraw, ImageFilter
     w, h = size
-    img = Image.new("RGB", (w, h), (12, 14, 22))
+    img = Image.new("RGB", (w, h), (11, 14, 24))
     d = ImageDraw.Draw(img)
     for y in range(h):
         t = y / h
-        d.line([(0, y), (w, y)], fill=(12 + int(18 * t), 14 + int(10 * t), 22 + int(30 * t)))
-    big = load_font(w // 12)
+        d.line([(0, y), (w, y)], fill=(11 + int(14 * t), 14 + int(8 * t), 24 + int(22 * t)))
+    glow = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    gd = ImageDraw.Draw(glow)
+    r = int(w * 0.85)
+    gd.ellipse([w // 2 - r, int(h * 0.34) - r, w // 2 + r, int(h * 0.34) + r],
+               fill=(196, 158, 66, 30))
+    glow = glow.filter(ImageFilter.GaussianBlur(w // 9))
+    img = Image.alpha_composite(img.convert("RGBA"), glow).convert("RGB")
+    d = ImageDraw.Draw(img)
+    big = load_font(w // 11)
     small = load_font(w // 26)
     cta = cfg.get("cta") or "Подписывайся, чтобы не пропустить новое"
-    lines = _wrap(d, cta, big, int(w * 0.82))
-    total = sum(big.getbbox("Агj")[3] + w // 40 for _ in lines)
-    y = h // 2 - total // 2 - h // 12
+    lines = _wrap(d, cta, big, int(w * 0.80))
+    lhh = big.getbbox("Агj")[3] + w // 36
+    total = lhh * len(lines)
+    y = h // 2 - total // 2 - h // 14
+    ly = y - int(h * 0.045)
+    d.line([(w * 0.22, ly), (w * 0.78, ly)], fill=(212, 175, 55, 255), width=max(3, w // 200))
+    d.ellipse([w * 0.485, ly - w // 90, w * 0.515, ly + w // 90], fill=(212, 175, 55, 255))
     for line in lines:
         lw = d.textlength(line, font=big)
         d.text(((w - lw) / 2, y), line, font=big, fill=(255, 255, 255),
-               stroke_width=w // 240, stroke_fill=(0, 0, 0))
-        y += big.getbbox("Агj")[3] + w // 40
+               stroke_width=w // 260, stroke_fill=(0, 0, 0))
+        y += lhh
+    d.line([(w * 0.30, y + int(h * 0.02)), (w * 0.70, y + int(h * 0.02))],
+           fill=(212, 175, 55, 255), width=max(3, w // 200))
     wm = cfg.get("watermark") or ""
     if wm:
-        lw = d.textlength(wm, font=small)
-        d.text(((w - lw) / 2, h // 2 + h // 14), wm, font=small, fill=(140, 150, 175))
+        pw = int(d.textlength(wm, font=small)) + w // 12
+        ph = int(small.getbbox("Агj")[3] + h // 60)
+        px, py = (w - pw) // 2, y + int(h * 0.055)
+        d.rounded_rectangle([px, py, px + pw, py + ph], radius=ph // 2,
+                            fill=(255, 255, 255, 20), outline=(255, 255, 255, 70), width=2)
+        d.text(((w - d.textlength(wm, font=small)) / 2, py + ph // 6),
+               wm, font=small, fill=(228, 232, 245))
     link = cfg.get("footer") or ""
     if link:
         lw = d.textlength(link, font=small)
-        d.text(((w - lw) / 2, h - h // 8), link, font=small, fill=(90, 160, 255))
+        d.text(((w - lw) / 2, h - h // 9), link, font=small, fill=(96, 165, 250))
     img.save(path, "JPEG", quality=92)
 
 

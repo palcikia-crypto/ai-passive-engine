@@ -30,6 +30,37 @@ def send(token, chat_id, text):
         return json.loads(r.read().decode())
 
 
+def _cfg():
+    try:
+        import yaml
+        path = os.path.join(ROOT, "brain", "topics.yaml")
+        with open(path, encoding="utf-8") as f:
+            return (yaml.safe_load(f) or {}).get("config") or {}
+    except Exception:
+        return {}
+
+
+def _compose(title, body, cfg):
+    DIV = "━━━━━━━━━━━━━━━"
+    footer = (cfg.get("footer") or "").strip()
+    if footer and body.rstrip().endswith(footer):
+        body = body.rstrip()[: -len(footer)].rstrip()
+    paras = [p.strip() for p in body.split("\n") if p.strip()]
+    out = "<b>" + html.escape(title) + "</b>\n" + DIV + "\n\n"
+    for i, p in enumerate(paras):
+        t = html.escape(p)
+        if i == 0:
+            t = "<b>" + t + "</b>"
+        out += t + "\n\n"
+    out += DIV + "\n"
+    cta = (cfg.get("cta") or "").strip()
+    if cta:
+        out += "<b>" + html.escape(cta) + "</b> \U0001F447\n"
+    if footer:
+        out += html.escape(footer)
+    return out.strip()
+
+
 def main():
     token = os.environ.get("TG_BOT_TOKEN")
     chat_id = os.environ.get("TG_CHAT_ID")
@@ -44,7 +75,7 @@ def main():
     lines = raw.split("\n", 1)
     title = lines[0].lstrip("# ").strip()
     body = lines[1].strip() if len(lines) > 1 else ""
-    text = "<b>" + html.escape(title) + "</b>\n\n" + html.escape(body)
+    text = _compose(title, body, _cfg())
 
     for i in range(0, len(text), MAX_LEN):
         chunk = text[i:i + MAX_LEN]

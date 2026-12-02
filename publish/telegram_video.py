@@ -48,18 +48,22 @@ def main():
     caption = ""
     if os.path.exists(post):
         with open(post, encoding="utf-8") as f:
-            caption = html.escape(f.readline().lstrip("# ").strip())
+            caption = "<b>" + html.escape(f.readline().lstrip("# ").strip()) + "</b>"
     try:
         import yaml
         cfg_path = os.path.join(ROOT, "brain", "topics.yaml")
         cfg = (yaml.safe_load(open(cfg_path, encoding="utf-8")) or {}).get("config") or {}
-        footer = cfg.get("footer") or ""
+        cta = (cfg.get("cta") or "").strip()
+        if cta:
+            caption += "\n\n" + html.escape(cta) + " \U0001F447"
+        footer = (cfg.get("footer") or "").strip()
         if footer:
             caption += "\n\n" + html.escape(footer)
     except Exception:
         pass
 
     body = multipart({"chat_id": chat_id, "caption": caption,
+                      "parse_mode": "HTML",
                       "supports_streaming": "true"},
                      "video", video)
     req = urllib.request.Request(
