@@ -1,0 +1,64 @@
+"""Публикация output/post.md в Telegram-канал.
+
+Требует секреты: TG_BOT_TOKEN, TG_CHAT_ID (например @my_channel или -100...).
+"""
+
+import html
+import json
+import os
+import sys
+import time
+import urllib.request
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+POST_PATH = os.path.join(ROOT, "output", "post.md")
+API = "https://api.telegram.org/bot{}/{}"
+MAX_LEN = 4096
+
+
+def send(token, chat_id, text):
+    body = json.dumps({
+        "chat_id": chat_id,
+        "text": text,
+        "parse_mode": "HTML",
+        "disable_web_page_preview": False,
+    }).encode()
+    req = urllib.request.Request(
+        API.format(token, "sendMessage"), data=body,
+        headers={"Content-Type": "application/json"}, method="POST")
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return json.loads(r.read().decode())
+
+
+def main():
+    token = os.environ.get("TG_BOT_TOKEN")
+    chat_id = os.environ.get("TG_CHAT_ID")
+    if not token or not chat_id:
+        sys.exit("Нет секретов TG_BOT_TOKEN / TG_CHAT_ID")
+    if not os.path.exists(POST_PATH):
+        sys.exit("Нет файла output/post.md — сначала запусти brain/generate.py")
+
+    with open(POST_PATH, encoding="utf-8") as f:
+        raw = f.read().strip()
+
+    lines = raw.split("\n", 1)
+    title = lines[0].lstrip("# ").strip()
+    body = lines[1].strip() if len(lines) > 1 else ""
+    text = "<b>" + html.escape(title) + "</b>\n\n" + html.escape(body)
+
+    for i in range(0, len(text), MAX_LEN):
+        chunk = text[i:i + MAX_LEN]
+        try:
+            send(token, chat_id, chunk)
+        except urllib.error.HTTPError as e:
+            if e.code == 429:
+                wait = int(e.headers.get("Retry-After", "10"))
+                time.sleep(wait + 1)
+                send(token, chat_id, chunk)
+            else:
+                sys.exit("Telegram error HTTP " + str(e.code) + ": " + e.read().decode())
+        print("OK: отправлено в", chat_id)
+
+
+if __name__ == "__main__":
+    main()

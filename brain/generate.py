@@ -1,0 +1,130 @@
+"""Генерация поста через бесплатный Cloudflare Workers AI.
+
+Использование:
+    python brain/generate.py            # обычный запуск (нужны секреты)
+    python brain/generate.py --dry-run  # тест без API: печатает каркас поста
+"""
+
+import argparse
+import datetime as dt
+import json
+import os
+import sys
+import urllib.request
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TOPICS_PATH = os.path.join(ROOT, "brain", "topics.yaml")
+STATE_PATH = os.path.join(ROOT, "brain", "state.json")
+OUT_DIR = os.path.join(ROOT, "output")
+
+MODELS = [
+    "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+    "@cf/meta/llama-3.1-8b-instruct-fast",
+    "@cf/meta/llama-3.2-3b-instruct",
+]
+API = "https://api.cloudflare.com/client/v4/accounts/{}/ai/run/{}"
+
+SYSTEM = (
+    "Ты автор Telegram-канала про ИИ, автоматизацию и пассивный доход. "
+    "Пиши по-русски, живо и по делу, без воды и кликбейт-обмана. "
+    "Структура поста: цепляющий первый абзац, 3-5 коротких абзацев или пунктов, "
+    "практический вывод, 2-3 хэштега в конце. Объём 700-1100 символов. "
+    "Не выдумывай факты, цифры и названия инструментов, в которых не уверен. "
+    "Верни ТОЛЬКО текст поста без markdown-заголовков и кавычек вокруг него."
+)
+
+
+def load_yaml(path):
+    try:
+        import yaml
+    except ImportError:
+        sys.exit("Нет модуля pyyaml: pip install pyyaml")
+    with open(path, encoding="utf-8") as f:
+        return yaml.safe_load(f)
+
+
+def load_state():
+    if os.path.exists(STATE_PATH):
+        with open(STATE_PATH, encoding="utf-8") as f:
+            return json.load(f)
+    return {"index": 0}
+
+
+def save_state(state):
+    with open(STATE_PATH, "w", encoding="utf-8") as f:
+        json.dump(state, f, ensure_ascii=False, indent=2)
+
+
+def workers_ai(acc, token, topic):
+    body = json.dumps({
+        "messages": [
+            {"role": "system", "content": SYSTEM},
+            {"role": "user", "content": "Напиши пост на тему: " + topic},
+        ],
+        "max_tokens": 800,
+        "temperature": 0.7,
+    }).encode()
+    last_err = "unknown"
+    for model in MODELS:
+        req = urllib.request.Request(
+            API.format(acc, model), data=body,
+            headers={"Authorization": "Bearer " + token,
+                     "Content-Type": "application/json"},
+            method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=90) as r:
+                data = json.loads(r.read().decode())
+            text = data.get("result", {}).get("response", "").strip()
+            if text:
+                return model, text
+            last_err = "empty response"
+        except Exception as e:
+            last_err = str(e)
+    raise RuntimeError("Workers AI failed: " + last_err)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--dry-run", action="store_true")
+    args = ap.parse_args()
+
+    cfg = load_yaml(TOPICS_PATH)
+    topics = cfg.get("topics") or []
+    if not topics:
+        sys.exit("В topics.yaml нет тем")
+    footer = (cfg.get("config") or {}).get("footer", "")
+
+    state = load_state()
+    topic = topics[state["index"] % len(topics)]
+    today = dt.date.today().isoformat()
+
+    if args.dry_run:
+        text = ("[DRY RUN] Пост на тему: " + topic +
+                "\n\nЗдесь будет сгенерированный текст от Workers AI.")
+    else:
+        acc = os.environ.get("CLOUDFLARE_ACCOUNT_ID")
+        token = os.environ.get("CLOUDFLARE_API_TOKEN")
+        if not acc or not token:
+            sys.exit("Нет секретов CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_API_TOKEN")
+        model, text = workers_ai(acc, token, topic)
+        print("model:", model)
+
+    if footer and footer not in text:
+        text = text.rstrip() + "\n\n" + footer
+
+    os.makedirs(OUT_DIR, exist_ok=True)
+    post = "# " + topic + "\n\n" + text + "\n"
+    with open(os.path.join(OUT_DIR, "post.md"), "w", encoding="utf-8") as f:
+        f.write(post)
+    with open(os.path.join(OUT_DIR, "meta.txt"), "w", encoding="utf-8") as f:
+        f.write("date: " + today + "\ntopic: " + topic + "\n")
+
+    if not args.dry_run:
+        state["index"] += 1
+        state["last_run"] = today
+        save_state(state)
+    print("OK: output/post.md (" + topic + ")")
+
+
+if __name__ == "__main__":
+    main()

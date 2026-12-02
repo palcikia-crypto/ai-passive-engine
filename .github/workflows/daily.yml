@@ -1,0 +1,50 @@
+name: Daily content pipeline
+
+on:
+  schedule:
+    - cron: "0 9 * * *"   # каждый день в 09:00 UTC
+  workflow_dispatch:       # ручной запуск из вкладки Actions
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily-content
+  cancel-in-progress: false
+
+jobs:
+  generate-and-publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install deps
+        run: pip install pyyaml
+
+      - name: Generate post (Workers AI)
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: python brain/generate.py
+
+      - name: Publish to Telegram
+        env:
+          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+        run: python publish/telegram.py
+
+      - name: Commit state and archive
+        run: |
+          git config user.name "content-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add brain/state.json output/
+          if git diff --cached --quiet; then
+            echo "Nothing to commit"
+          else
+            git commit -m "content: daily run $(date -u +%F)"
+            git push
+          fi
