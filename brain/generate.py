@@ -108,15 +108,15 @@ def pollinations(topic, system):
     return "pollinations/openai", text.strip()
 
 
-def generate(topic):
+def generate(topic, system):
     acc = os.environ.get("CLOUDFLARE_ACCOUNT_ID")
     token = os.environ.get("CLOUDFLARE_API_TOKEN")
     if acc and token:
         try:
-            return workers_ai(acc, token, topic)
+            return workers_ai(acc, token, topic, system)
         except Exception as e:
             print("Workers AI недоступен:", e)
-    return pollinations(topic)
+    return pollinations(topic, system)
 
 
 def workers_ai(acc, token, topic, system):
