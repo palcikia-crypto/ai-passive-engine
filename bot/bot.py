@@ -65,30 +65,10 @@ BRAND_COMMANDS = [
     {"command": "deploy", "description": "Собрать машину себе (для подписчиков)"},
     {"command": "idea", "description": "ИИ-генератор: концепция канала"},
     {"command": "connect", "description": "Подключить свой бот и канал"},
+    {"command": "quiz", "description": "Квиз: личный план старта"},
+    {"command": "promo", "description": "Готовое промо для форумов"},
 ]
 
-GUIDES = [
-    {"title": "🎁 Гайд №1 — Контент-машина за вечер",
-     "text": "🎁 <b>Гайд: своя контент-машина за один вечер</b>\n\n"
-             "1️⃣ Создай телеграм-канал и бота у @BotFather, сохрани токен\n"
-             "2️⃣ Сделай fork репозитория контент-машины (ссылку даёт владелец)\n"
-             "3️⃣ Settings → Secrets: добавь TG_BOT_TOKEN и TG_CHAT_ID\n"
-             "4️⃣ Включи Actions — и через 30 минут в канале первый пост с постером\n"
-             "5️⃣ Дальше каждый день: посты, Shorts с озвучкой, кнопки, партнёрские ссылки\n\n"
-             "💰 Вложения: 0 ₽. Всё считается на бесплатных GitHub Actions.\n"
-             "Владелец канала тратит 30 минут в неделю — машина делает остальное."},
-    {"title": "🎁 Гайд №2 — Первые деньги за 48 часов",
-     "text": "🎁 <b>Гайд: первые деньги за 48 часов</b>\n\n"
-             "День 1:\n"
-             "• Запусти контент-машину под свой канал (см. /deploy)\n"
-             "• Зайди в 5 чатов по теме «заработок/ИИ» и поделись лучшим постом\n"
-             "• Включи кнопку «Партнёрка» под каждым постом\n\n"
-             "День 2:\n"
-             "• Повтори: 5 чатов, 5 постов\n"
-             "• Предложи знакомым «канал на автопилоте под ключ» за 3000–10000 ₽\n"
-             "• Каждый, кто оформит подписку по твоей ссылке — твои 30%\n\n"
-             "🔥 Схемы 1–5 целиком: команда /schemes"},
-]
 
 
 def load_cfg():
@@ -245,11 +225,38 @@ def handle_update(update, token, send):
         return
 
     if data == "guide" or text.startswith("/guides"):
-        for g in GUIDES:
-            send(chat_id, g["text"],
-                 kb([[{"text": "📢 Открыть канал", "url": channel}],
-                     [{"text": "💰 Схема дня", "callback": "scheme"},
-                      {"text": "⭐ Подписка", "callback": "subscribe"}]]))
+        send(chat_id, ideas.GUIDE_TEXT,
+             kb([[{"text": "🚀 🤔 Квиз: мой план", "callback": "quiz"}],
+                 [{"text": "💰 Схема дня", "callback": "scheme"},
+                  {"text": "🤝 Партнёрка", "callback": "partner"}],
+                 [{"text": "𝓢 Открыть канал", "url": channel}]]))
+        return
+
+    if data == "quiz" or text.startswith("/quiz"):
+        send(chat_id, ideas.QUIZ_Q1,
+             kb([[{"text": ideas.QUIZ_BTN["yes"], "callback": "qz_yes"},
+                  {"text": ideas.QUIZ_BTN["no"], "callback": "qz_no"}]]))
+        return
+
+    if data.startswith("qz_") and "_" in data:
+        parts = data.split("_")
+        a1 = parts[1]
+        if len(parts) < 3:
+            send(chat_id, ideas.QUIZ_Q2,
+                 kb([[{"text": ideas.QUIZ_BTN["30"], "callback": "qz_" + a1 + "_30"},
+                      {"text": ideas.QUIZ_BTN["2h"], "callback": "qz_" + a1 + "_2h"}]]))
+            return
+        a2 = parts[2]
+        ref = "https://t.me/" + bot_user + "?start=ref_" + (username or "partner")
+        send(chat_id, ideas.quiz_result(a1, a2, ref, price),
+             kb([[{"text": "🎁 Открыть схему", "callback": "guide"}],
+                 [{"text": "📣 Промо для форумов", "callback": "promo"}]]))
+        return
+
+    if data == "promo" or text.startswith("/promo"):
+        ref = "https://t.me/" + bot_user + "?start=ref_" + (username or "partner")
+        send(chat_id, ideas.PROMO_TEXT.replace("{link}", ref),
+             kb([[{"text": "🤝 Моя партнёрка", "callback": "partner"}]]))
         return
 
     if data == "scheme" or text.startswith("/schemes"):
@@ -388,7 +395,9 @@ def handle_update(update, token, send):
              [{"text": "📢 Открыть канал", "url": channel}],
              [{"text": "⭐ Подписка — " + price, "callback": "subscribe"},
               {"text": "🤝 Партнёрка", "callback": "partner"}],
-             [{"text": "🎁 Бесплатный гайд", "callback": "guide"}],
+             [{"text": ideas.GUIDE_LABEL, "callback": "guide"},
+              {"text": ideas.QUIZ_LABEL, "callback": "quiz"}],
+             [{"text": ideas.PROMO_LABEL, "callback": "promo"}],
              [{"text": "💰 Схема дня — заработок", "callback": "scheme"}],
              [{"text": "🛠 Хочу себе такое", "callback": "deploy"}],
              [{"text": ideas.IDEA_LABEL, "callback": "idea"},
@@ -445,3 +454,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+# v4: бесплатная схема + квиз + промо
