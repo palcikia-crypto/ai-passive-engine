@@ -51,7 +51,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           sleep 10
-          gh workflow run tg-bot.yml --ref main
+          gh workflow run tg-bot --ref main
           echo "следующий ран запущен"
 
 # v6: workflow_run не может ссылаться на сам workflow (self-reference = startup_failure),
