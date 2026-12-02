@@ -8,9 +8,6 @@ on:
     paths:
       - "bot/**"
       - ".github/workflows/bot.yml"
-  workflow_run:
-    workflows: [tg-bot]
-    types: [completed]
 
 concurrency:
   group: tg-bot
@@ -18,10 +15,10 @@ concurrency:
 
 permissions:
   contents: write
+  actions: write
 
 jobs:
   poll:
-    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -46,7 +43,17 @@ jobs:
           git diff --cached --quiet && echo "нет новых данных" && exit 0
           git commit -m "bot: подписчики и рефералы" -q
           git pull --rebase origin main -q || true
-          git push origin main -q
+          git push origin main -q || true
+      - name: Chain next run (самоперезапуск)
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          sleep 10
+          gh workflow run tg-bot.yml --ref main
+          echo "следующий ран запущен"
 
-# v5: непрерывный бот — длинный поллинг 55 мин + самоперезапуск через workflow_run,
+# v6: workflow_run не может ссылаться на сам workflow (self-reference = startup_failure),
+# поэтому самоперезапуск — через gh workflow run из последнего шага (только при успехе),
 # часовой крон как страховка; данные сохраняются и изнутри бота.
