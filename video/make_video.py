@@ -92,7 +92,7 @@ def translate_ru_en(text):
 
 
 def image_prompts(title, scenes):
-    """Промпты к сценам: ИИ-планировщик -> перевод сцен -> заголовок (крайний случай)."""
+    """Промпты к сценам: CF llama -> Pollinations -> перевод сцен -> заголовок."""
     texts = "\n".join("- " + s[:250] for s in scenes)
     prompt = (
         "Дано видео и его сцены. Для каждой сцены придумай ОДНУ строку — короткий "
@@ -102,7 +102,16 @@ def image_prompts(title, scenes):
         "Тема видео: " + title + "\nСцены:\n" + texts)
     for attempt in range(2):
         try:
-            raw = pollinations_text(prompt)
+            raw = cf_text(prompt) if attempt == 0 else pollinations_text(prompt)
+            if not raw:
+                raise RuntimeError("empty")
+            m = re.search(r"\[.*\]", raw, re.S)
+            arr = json.loads(m.group(0))
+            if isinstance(arr, list) and len(arr) >= len(scenes):
+                return [re.sub(r"\s+", " ", str(x)).strip()[:400] for x in arr[:len(scenes)]]
+        except Exception as e:
+            print("Планировщик промптов, попытка", attempt + 1, ":", str(e)[:100])
+            time.sleep(15)
             m = re.search(r"\[.*\]", raw, re.S)
             arr = json.loads(m.group(0))
             if isinstance(arr, list) and len(arr) >= len(scenes):
@@ -119,6 +128,36 @@ def image_prompts(title, scenes):
         else:
             prompts.append(title + STYLE + ", " + SHOT_STYLES[i % len(SHOT_STYLES)])
     return prompts
+
+
+def load_cfg():
+    import yaml
+    path = os.path.join(ROOT, "brain", "topics.yaml")
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            return (yaml.safe_load(f) or {}).get("config") or {}
+    return {}
+
+
+def cf_text(prompt):
+    """Планировщик промптов через Workers AI llama (если есть секреты CF)."""
+    acc = os.environ.get("CLOUDFLARE_ACCOUNT_ID")
+    token = os.environ.get("CLOUDFLARE_API_TOKEN")
+    if not acc or not token:
+        return None
+    body = json.dumps({"messages": [{"role": "user", "content": prompt}],
+                       "max_tokens": 500}).encode()
+    req = urllib.request.Request(
+        "https://api.cloudflare.com/client/v4/accounts/{}/ai/run/@cf/meta/llama-3.3-70b-instruct-fp8-fast".format(acc),
+        data=body, headers={"Authorization": "Bearer " + token,
+                            "Content-Type": "application/json"}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=120) as r:
+            data = json.loads(r.read().decode())
+        return data.get("result", {}).get("response")
+    except Exception as e:
+        print("CF llama:", str(e)[:120])
+        return None
 
 
 def cf_image(prompt, path, seed):
@@ -163,7 +202,9 @@ def pollinations_image(prompt, path, size, seed):
 
 def load_font(px):
     from PIL import ImageFont
-    for fp in ["/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    bundled = os.path.join(ROOT, "video", "fonts", "DejaVuSans-Bold.ttf")
+    for fp in [bundled,
+               "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
                "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"]:
         if os.path.exists(fp):
             return ImageFont.truetype(fp, px)
@@ -192,6 +233,8 @@ def _wrap(draw, text, font, max_w):
 
 def draw_caption(img, text, zone):
     """Текст с чёрной обводкой на полупрозрачной плашке. zone: 'top' | 'bottom'."""
+    if not (text and text.strip()):
+        return img
     from PIL import Image, ImageDraw
     w, h = img.size
     overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
@@ -221,6 +264,48 @@ def draw_caption(img, text, zone):
     return Image.alpha_composite(img.convert("RGBA"), overlay).convert("RGB")
 
 
+def queue_background(i, bg_path):
+    """Фон из очереди Colab (assets/queue) — если файлов хватает."""
+    import glob
+    files = sorted(glob.glob(os.path.join(ROOT, "assets", "queue", "*.jpg")) +
+                   glob.glob(os.path.join(ROOT, "assets", "queue", "*.png")))
+    if len(files) <= i:
+        return None
+    shutil.copyfile(files[i], bg_path)
+    return files[i]
+
+
+def make_endcard(path, size, cfg):
+    """Концевая заставка: призыв подписаться + ссылка. Всегда аккуратная."""
+    from PIL import Image, ImageDraw
+    w, h = size
+    img = Image.new("RGB", (w, h), (12, 14, 22))
+    d = ImageDraw.Draw(img)
+    for y in range(h):
+        t = y / h
+        d.line([(0, y), (w, y)], fill=(12 + int(18 * t), 14 + int(10 * t), 22 + int(30 * t)))
+    big = load_font(w // 12)
+    small = load_font(w // 26)
+    cta = cfg.get("cta") or "Подписывайся, чтобы не пропустить новое"
+    lines = _wrap(d, cta, big, int(w * 0.82))
+    total = sum(big.getbbox("Агj")[3] + w // 40 for _ in lines)
+    y = h // 2 - total // 2 - h // 12
+    for line in lines:
+        lw = d.textlength(line, font=big)
+        d.text(((w - lw) / 2, y), line, font=big, fill=(255, 255, 255),
+               stroke_width=w // 240, stroke_fill=(0, 0, 0))
+        y += big.getbbox("Агj")[3] + w // 40
+    wm = cfg.get("watermark") or ""
+    if wm:
+        lw = d.textlength(wm, font=small)
+        d.text(((w - lw) / 2, h // 2 + h // 14), wm, font=small, fill=(140, 150, 175))
+    link = cfg.get("footer") or ""
+    if link:
+        lw = d.textlength(link, font=small)
+        d.text(((w - lw) / 2, h - h // 8), link, font=small, fill=(90, 160, 255))
+    img.save(path, "JPEG", quality=92)
+
+
 def make_background(prompt, path, size, seed):
     if cf_image(prompt, path, seed):
         return "workers-ai-sdxl"
@@ -240,12 +325,24 @@ def make_background(prompt, path, size, seed):
     return "gradient"
 
 
-def compose_scene(bg_path, out_path, title, caption, is_first):
+def compose_scene(bg_path, out_path, title, caption, is_first, watermark=""):
     from PIL import Image
     img = Image.open(bg_path).convert("RGB")
     if is_first:
         img = draw_caption(img, title, "top")
+    if len(caption) > 140:
+        cut = caption[:137].rsplit(" ", 1)[0]
+        caption = cut.rstrip(",.;:—") + "…"
     img = draw_caption(img, caption, "bottom")
+    if watermark:
+        from PIL import ImageDraw
+        d = ImageDraw.Draw(img)
+        font = load_font(max(22, img.size[0] // 30))
+        tw = d.textlength(watermark, font=font)
+        x = img.size[0] - tw - int(img.size[0] * 0.05)
+        y = int(img.size[1] * 0.035)
+        d.text((x, y), watermark, font=font, fill=(255, 255, 255, 255),
+               stroke_width=2, stroke_fill=(0, 0, 0, 220))
     img.save(out_path, "JPEG", quality=90)
 
 
@@ -352,6 +449,9 @@ def main():
 
     print("Планирую сцены...")
     prompts = image_prompts(title, scenes)
+    cfg = load_cfg()
+    watermark = cfg.get("watermark") or ""
+    used_queue = []
 
     files = []
     voice_used = args.voice
@@ -362,8 +462,14 @@ def main():
         audio = os.path.join(work, "voice_%d.mp3" % i)
         part = os.path.join(work, "scene_%d.mp4" % i)
 
-        src = make_background(prompt, bg, size, seed=i + 7)
-        compose_scene(bg, frame, title, scene, is_first=(i == 0))
+        q = queue_background(i, bg)
+        if q:
+            src = "colab-sdxl (очередь)"
+            used_queue.append(q)
+        else:
+            src = make_background(prompt, bg, size, seed=i + 7)
+        compose_scene(bg, frame, title, scene, is_first=(i == 0),
+                      watermark=watermark)
         print("  фон:", src)
 
         voice_used = make_voice(ffmpeg, scene, voice_used, audio)
@@ -371,6 +477,27 @@ def main():
         dur = audio_duration(audio) + 0.7
         build_scene(ffmpeg, frame, audio, dur, part, size, zoom_in=(i % 2 == 0))
         files.append(part)
+
+    cta = cfg.get("cta")
+    if cta:
+        print("Концевая заставка (CTA)")
+        bg = os.path.join(work, "bg_cta.jpg")
+        frame = os.path.join(work, "frame_cta.jpg")
+        audio = os.path.join(work, "voice_cta.mp3")
+        part = os.path.join(work, "scene_cta.mp4")
+        make_endcard(bg, size, cfg)
+        compose_scene(bg, frame, "", "", is_first=False, watermark="")
+        subprocess.run([ffmpeg, "-y", "-f", "lavfi",
+                        "-i", "anullsrc=r=44100:cl=mono", "-t", "2.5",
+                        "-q:a", "9", audio], capture_output=True)
+        build_scene(ffmpeg, frame, audio, 2.5, part, size, zoom_in=True)
+        files.append(part)
+
+    for q in used_queue:
+        try:
+            os.remove(q)
+        except OSError:
+            pass
 
     concat(ffmpeg, files, out)
     shutil.rmtree(work, ignore_errors=True)

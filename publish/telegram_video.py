@@ -49,6 +49,15 @@ def main():
     if os.path.exists(post):
         with open(post, encoding="utf-8") as f:
             caption = html.escape(f.readline().lstrip("# ").strip())
+    try:
+        import yaml
+        cfg_path = os.path.join(ROOT, "brain", "topics.yaml")
+        cfg = (yaml.safe_load(open(cfg_path, encoding="utf-8")) or {}).get("config") or {}
+        footer = cfg.get("footer") or ""
+        if footer:
+            caption += "\n\n" + html.escape(footer)
+    except Exception:
+        pass
 
     body = multipart({"chat_id": chat_id, "caption": caption,
                       "supports_streaming": "true"},
