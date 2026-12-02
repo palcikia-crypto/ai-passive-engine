@@ -22,21 +22,6 @@ import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-POLLINATIONS_TEXT = "https://text.pollinations.ai/openai"
-POLLINATIONS_IMG = ("https://image.pollinations.ai/prompt/{}?width={}&height={}"
-                    "&nologo=true&model=flux&seed={}")
-
-SHOT_STYLES = [
-    "wide cinematic establishing shot",
-    "close-up detail shot, shallow depth of field",
-    "dramatic low-angle shot, moody lighting",
-    "overhead top-down view, clean composition",
-]
-STYLE = (", premium business aesthetic, elegant corporate style, dark navy and gold"
-         " color palette, professional photography, vertical composition, highly"
-         " detailed, cinematic lighting, no text, no letters")
-
-
 def find_ffmpeg():
     path = shutil.which("ffmpeg")
     if path:
@@ -56,163 +41,6 @@ def read_post(path):
     body = parts[1].strip() if len(parts) > 1 else ""
     scenes = [p.strip() for p in re.split(r"\n\s*\n", body) if p.strip()]
     return title, scenes or [title]
-
-
-def pollinations_text(prompt, timeout=60):
-    body = json.dumps({
-        "model": "openai",
-        "messages": [{"role": "user", "content": prompt}],
-    }).encode()
-    req = urllib.request.Request(
-        POLLINATIONS_TEXT, data=body,
-        headers={"Content-Type": "application/json"}, method="POST")
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        data = json.loads(r.read().decode())
-    if isinstance(data, dict):
-        return (data.get("choices", [{}])[0].get("message", {}).get("content")
-                or data.get("text") or "")
-    return str(data)
-
-
-def translate_ru_en(text):
-    """Безключевой перевод через Google Translate (клиентский gtx-эндпоинт)."""
-    q = urllib.parse.quote(text[:400])
-    url = ("https://translate.googleapis.com/translate_a/single"
-           "?client=gtx&sl=ru&tl=en&dt=t&q=" + q)
-    for attempt in range(2):
-        try:
-            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-            with urllib.request.urlopen(req, timeout=30) as r:
-                data = json.loads(r.read().decode())
-            out = "".join(seg[0] for seg in data[0] if seg and seg[0])
-            if out.strip():
-                return out.strip()
-        except Exception as e:
-            print("Перевод, попытка", attempt + 1, ":", str(e)[:100])
-            time.sleep(3)
-    return None
-
-
-def translate_mymemory(text):
-    """Запасной безключевой переводчик."""
-    q = urllib.parse.quote(text[:400])
-    url = "https://mymemory.translated.net/get?q=" + q + "&langpair=ru|en"
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        data = json.loads(r.read().decode())
-    out = (data.get("responseData") or {}).get("translatedText") or ""
-    return out.strip() if out.strip() and "MYMEMORY WARNING" not in out else None
-
-
-def translate_any(text):
-    try:
-        t = translate_ru_en(text)
-        if t:
-            return t
-    except Exception:
-        pass
-    try:
-        return translate_mymemory(text)
-    except Exception:
-        return None
-
-
-def _cover(img, size):
-    from PIL import ImageOps
-    return ImageOps.fit(img.convert("RGB"), size)
-
-
-def _http_get(url, timeout=90, tries=3):
-    """GET с ретраями и паузой на 429/5xx."""
-    last = None
-    for i in range(tries):
-        try:
-            req = urllib.request.Request(url, headers={"User-Agent": "ai-passive-engine/1.0"})
-            with urllib.request.urlopen(req, timeout=timeout) as r:
-                return r.read()
-        except urllib.error.HTTPError as e:
-            last = e
-            if e.code in (429, 500, 502, 503):
-                time.sleep(12 * (i + 1))
-                continue
-            raise
-        except Exception as e:
-            last = e
-            time.sleep(5)
-    raise last
-
-
-def _commons_saturation(img):
-    from PIL import Image
-    small = img.convert("RGB").resize((64, 64))
-    hsv = small.convert("HSV")
-    pixels = list(hsv.getdata())
-    if not pixels:
-        return 0
-    return sum(p[1] for p in pixels) / len(pixels)
-
-
-def _commons_query(query, path, size, seed):
-    api = ("https://commons.wikimedia.org/w/api.php?action=query&format=json"
-           "&generator=search&gsrnamespace=6&gsrlimit=12&prop=imageinfo"
-           "&iiprop=url%7Cmime%7Csize&iiurlwidth=1280&gsrsearch="
-           + urllib.parse.quote("filetype:bitmap " + query
-                                + " -banknote -coin -logo -map -diagram -scan -archive"))
-    req = urllib.request.Request(api, headers={"User-Agent": "ai-passive-engine/1.0"})
-    with urllib.request.urlopen(req, timeout=60) as r:
-        data = json.loads(r.read().decode())
-    pages = (data.get("query") or {}).get("pages") or {}
-    cands = []
-    for p in pages.values():
-        for info in p.get("imageinfo") or []:
-            if (info.get("mime") or "") != "image/jpeg":
-                continue
-            w = info.get("width") or 0
-            if w < 640:
-                continue
-            u = (info.get("thumburl") or info.get("url") or "").split("?")[0]
-            if u:
-                cands.append((w, u))
-    if not cands:
-        return False
-    cands.sort(reverse=True)
-    from PIL import Image, ImageDraw
-    import io
-    order = cands[seed % len(cands):] + cands[:seed % len(cands)]
-    for _, u in order[:6]:
-        try:
-            raw = _http_get(u, 120)
-            img = _cover(Image.open(io.BytesIO(raw)), size)
-            if _commons_saturation(img) < 28:
-                continue
-            overlay = Image.new("RGBA", size, (12, 14, 24, 150))
-            img = Image.alpha_composite(img.convert("RGBA"), overlay).convert("RGB")
-            d = ImageDraw.Draw(img)
-            for y in range(0, size[1], 26):
-                d.line([(0, y), (size[0], y)], fill=(0, 0, 0, 8))
-            img.save(path, "JPEG", quality=90)
-            return True
-        except Exception as e:
-            print("Commons download:", str(e)[:80])
-    return False
-
-
-def commons_photo(query, path, size, seed):
-    """Реальное деловое фото из Wikimedia Commons — без ключей и лимитов."""
-    words = (query or "").split()
-    if not words:
-        return False
-    seen = set()
-    for n in (3, 5, 8):
-        q = " ".join(words[:n])
-        if q and q not in seen:
-            seen.add(q)
-            try:
-                if _commons_query(q, path, size, seed + n):
-                    return True
-            except Exception as e:
-                print("Commons:", str(e)[:100])
-    return False
 
 
 def make_designed_bg(path, size, seed):
@@ -270,41 +98,6 @@ def make_designed_bg(path, size, seed):
     return True
 
 
-def image_prompts(title, scenes):
-    """Промпты к сценам: CF llama -> Pollinations -> перевод сцен -> заголовок."""
-    texts = "\n".join("- " + s[:250] for s in scenes)
-    prompt = (
-        "Дано видео и его сцены. Для каждой сцены придумай ОДНУ строку — короткий "
-        "промпт на английском для генератора изображений: что именно происходит в "
-        "сцене, конкретные предметы и действия, без текста на картинке. "
-        "Верни СТРОГО JSON-массив из " + str(len(scenes)) + " строк.\n\n"
-        "Тема видео: " + title + "\nСцены:\n" + texts)
-    for attempt in range(3):
-        try:
-            if attempt == 0:
-                raw = cf_text(prompt)
-            else:
-                raw = pollinations_text(prompt)
-            if not raw:
-                raise RuntimeError("empty")
-            m = re.search(r"\[.*\]", raw, re.S)
-            arr = json.loads(m.group(0))
-            if isinstance(arr, list) and len(arr) >= len(scenes):
-                return [re.sub(r"\s+", " ", str(x)).strip()[:400] for x in arr[:len(scenes)]]
-        except Exception as e:
-            print("Планировщик промптов, попытка", attempt + 1, ":", str(e)[:100])
-            time.sleep(15)
-    print("Планировщик недоступен — промпты из перевода сцен (точно в тему)")
-    prompts = []
-    for i, scene in enumerate(scenes):
-        en = translate_ru_en(scene)
-        if en:
-            prompts.append(en + STYLE + ", " + SHOT_STYLES[i % len(SHOT_STYLES)])
-        else:
-            prompts.append(title + STYLE + ", " + SHOT_STYLES[i % len(SHOT_STYLES)])
-    return prompts
-
-
 def load_cfg():
     import yaml
     path = os.path.join(ROOT, "brain", "topics.yaml")
@@ -312,67 +105,6 @@ def load_cfg():
         with open(path, encoding="utf-8") as f:
             return (yaml.safe_load(f) or {}).get("config") or {}
     return {}
-
-
-def cf_text(prompt):
-    """Планировщик промптов через Workers AI llama (если есть секреты CF)."""
-    acc = os.environ.get("CLOUDFLARE_ACCOUNT_ID")
-    token = os.environ.get("CLOUDFLARE_API_TOKEN")
-    if not acc or not token:
-        return None
-    body = json.dumps({"messages": [{"role": "user", "content": prompt}],
-                       "max_tokens": 500}).encode()
-    req = urllib.request.Request(
-        "https://api.cloudflare.com/client/v4/accounts/{}/ai/run/@cf/meta/llama-3.3-70b-instruct-fp8-fast".format(acc),
-        data=body, headers={"Authorization": "Bearer " + token,
-                            "Content-Type": "application/json"}, method="POST")
-    try:
-        with urllib.request.urlopen(req, timeout=120) as r:
-            data = json.loads(r.read().decode())
-        return data.get("result", {}).get("response")
-    except Exception as e:
-        print("CF llama:", str(e)[:120])
-        return None
-
-
-def cf_image(prompt, path, seed):
-    acc = os.environ.get("CLOUDFLARE_ACCOUNT_ID")
-    token = os.environ.get("CLOUDFLARE_API_TOKEN")
-    if not acc or not token:
-        return False
-    body = json.dumps({"prompt": prompt, "num_steps": 20}).encode()
-    req = urllib.request.Request(
-        "https://api.cloudflare.com/client/v4/accounts/{}/ai/run/@cf/stable-diffusion-xl-base-1.0".format(acc),
-        data=body, headers={"Authorization": "Bearer " + token,
-                            "Content-Type": "application/json"}, method="POST")
-    try:
-        with urllib.request.urlopen(req, timeout=180) as r:
-            data = json.loads(r.read().decode())
-        import base64
-        with open(path, "wb") as f:
-            f.write(base64.b64decode(data["result"]["image"]))
-        return True
-    except Exception as e:
-        print("Workers AI SDXL:", str(e)[:120])
-        return False
-
-
-def pollinations_image(prompt, path, size, seed):
-    url = POLLINATIONS_IMG.format(urllib.parse.quote(prompt, safe=""),
-                                  size[0], size[1], seed)
-    for attempt in range(3):
-        try:
-            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-            with urllib.request.urlopen(req, timeout=240) as r:
-                data = r.read()
-            if len(data) > 10000:
-                with open(path, "wb") as f:
-                    f.write(data)
-                return True
-        except Exception as e:
-            print("Pollinations, попытка", attempt + 1, ":", str(e)[:100])
-            time.sleep(4)
-    return False
 
 
 def load_font(px):
@@ -523,25 +255,6 @@ RU_THEMES = [
     ("контент", "video"), ("видео", "video"),
 ]
 
-THEME_CATEGORIES = {
-    "ai": ["Robotics", "Data centers", "Humanoid robots"],
-    "automation": ["Robotics", "Industrial robots", "Data centers"],
-    "datacenter": ["Data centers", "Server rooms"],
-    "coding": ["Laptops", "Source code", "Computer keyboards"],
-    "money": ["Banknotes", "Coins", "Stock exchanges"],
-    "smartphone": ["Smartphones", "Mobile phones"],
-    "shopping": [ "Shopping carts", "Online shopping"],
-    "security": ["Padlocks", "Key locks"],
-    "video": ["Video cameras", "Camcorders"],
-    "business": ["Laptops"],
-}
-
-COMMONS_STOPWORDS = ("diagram", "chart", "graph", "logo", "screenshot",
-                     "scheme", "map of", "book", "poster", "cover",
-                     "stamp", "envelope", "coat of arms", "flag of",
-                     "conference", "lecture", "presentation", "certificate",)
-
-
 def topic_keywords(text):
     """Локально (без сети) определяет тему текста -> ключ темы для фото."""
     import re
@@ -552,90 +265,19 @@ def topic_keywords(text):
     return "business"
 
 
-def _commons_category_files(cats, seed):
-    titles = []
-    for cat in cats[:3]:
-        api = ("https://commons.wikimedia.org/w/api.php?action=query&format=json"
-               "&list=categorymembers&cmtype=file&cmlimit=30&cmtitle=Category:"
-               + urllib.parse.quote(cat))
-        try:
-            data = json.loads(_http_get(api, 60).decode())
-        except Exception:
-            continue
-        low = [t for t in (m["title"] for m in (data.get("query") or {}).get("categorymembers") or [])
-               if not any(s in t.lower() for s in COMMONS_STOPWORDS)]
-        titles.extend(low)
-        if len(titles) >= 30:
-            break
-    if not titles:
-        return []
-    infos = []
-    for i in range(0, len(titles), 10):
-        chunk = titles[i:i + 10]
-        api = ("https://commons.wikimedia.org/w/api.php?action=query&format=json"
-               "&titles=" + urllib.parse.quote("|".join(chunk)) +
-               "&prop=imageinfo&iiprop=url%7Cmime%7Csize&iiurlwidth=1280")
-        data = json.loads(_http_get(api, 60).decode())
-        for p in ((data.get("query") or {}).get("pages") or {}).values():
-            for info in p.get("imageinfo") or []:
-                if (info.get("mime") or "") != "image/jpeg":
-                    continue
-                w, h = info.get("width") or 0, info.get("height") or 0
-                if w < 800 or w <= h:
-                    continue
-                u = (info.get("thumburl") or info.get("url") or "").split("?")[0]
-                if u:
-                    infos.append((w, u))
-    infos.sort(reverse=True)
-    return [u for _, u in infos]
-
-
-def _commons_save(urls, path, size, seed, limit=6):
-    from PIL import Image, ImageDraw
-    import io
-    order = urls[seed % min(len(urls), 8):] + urls[:seed % min(len(urls), 8)]
-    for u in order[:limit]:
-        try:
-            raw = _http_get(u, 120)
-            img = _cover(Image.open(io.BytesIO(raw)), size)
-            if _commons_saturation(img) < 28:
-                continue
-            overlay = Image.new("RGBA", size, (12, 14, 24, 150))
-            img = Image.alpha_composite(img.convert("RGBA"), overlay).convert("RGB")
-            d = ImageDraw.Draw(img)
-            for y in range(0, size[1], 26):
-                d.line([(0, y), (size[0], y)], fill=(0, 0, 0, 8))
-            img.save(path, "JPEG", quality=90)
-            return True
-        except Exception as e:
-            print("Commons download:", str(e)[:80])
-    return False
-
-
-def commons_photo(theme, path, size, seed, fallback_query=None):
-    """Фото по теме: кураторские категории Commons -> поиск -> False."""
-    cats = THEME_CATEGORIES.get(theme) or THEME_CATEGORIES["business"]
-    try:
-        urls = _commons_category_files(cats, seed)
-        if urls and _commons_save(urls, path, size, seed):
-            return True
-    except Exception as e:
-        print("Commons categories:", str(e)[:100])
-    if fallback_query:
-        try:
-            return _commons_query(fallback_query, path, size, seed + 3)
-        except Exception:
-            return False
-    return False
-
-
 def make_background(prompt, path, size, seed, theme=None, fallback_query=None):
-    if cf_image(prompt, path, seed):
-        return "workers-ai-sdxl"
-    if theme and commons_photo(theme, path, size, seed, fallback_query):
-        return "commons-photo"
-    make_designed_bg(path, size, seed)
-    return "designed-bg"
+    """Тематический дизайнерский 3D-фон (процедурная графика, без фото)."""
+    try:
+        studio_dir = os.path.join(ROOT, "studio")
+        if studio_dir not in sys.path:
+            sys.path.insert(0, studio_dir)
+        from make_scene import make_scene_bg
+        make_scene_bg(path, size=size, seed=seed, theme=theme or "business")
+        return "designed-scene"
+    except Exception as e:
+        print("scene:", str(e)[:100], "- простой градиент")
+        make_designed_bg(path, size, seed)
+        return "designed-bg"
 
 
 def compose_scene(bg_path, out_path, title, caption, is_first, watermark=""):
@@ -659,6 +301,26 @@ def compose_scene(bg_path, out_path, title, caption, is_first, watermark=""):
     img.save(out_path, "JPEG", quality=90)
 
 
+TTS_JUNK = re.compile(
+    "[\u2022\u00b7\u25aa\u25ab\u25cf\u25cb\u25a0\u25a1\u25fc\u25fb\u2b1b\u2b1c"
+    "\u2043\u2726\u2727\u2751\u2752\u25b6\u25c0\u2192\u2190\u2191\u2193\u00bb\u00ab"
+    "\u2032\u2033\u00a7\u00b6\u2020\u2021\u2705\u274c\u2714\u2716]")
+
+
+def tts_clean(text):
+    """Убирает из текста для озвучки всё, что TTS читает словами ("точка", "квадрат"...)."""
+    t = text or ""
+    t = re.sub("[\U0001F000-\U0001FAFF\u2600-\u27BF\u2B00-\u2BFF\uFE0F\u200D"
+               "\u20E3\u2049\u2122]", " ", t)
+    t = TTS_JUNK.sub(" ", t)
+    t = t.replace("\u2026", ", ").replace("\u2014", ", ").replace("\u2013", "-")
+    t = re.sub(r"\.{2,}", ".", t)
+    t = re.sub(r"[#*_`|>~]", " ", t)
+    t = re.sub(r"\s*\n\s*", ", ", t)
+    t = re.sub(r"\s{2,}", " ", t).strip(" ,")
+    return t
+
+
 def tts(text, voice, path):
     import edge_tts
     async def run():
@@ -677,6 +339,7 @@ def audio_duration(path):
 
 def make_voice(ffmpeg, text, preferred, path):
     """preferred может обновляться между сценами: голос "липнет" к первому удачному."""
+    text = tts_clean(text)
     if preferred not in VOICES:
         preferred = VOICES[0]
     for voice in [preferred] + [v for v in VOICES if v != preferred]:
@@ -767,11 +430,7 @@ def main():
     os.makedirs(work, exist_ok=True)
     ffmpeg = find_ffmpeg()
 
-    print("Планирую сцены...")
-    if os.environ.get("CLOUDFLARE_ACCOUNT_ID") and os.environ.get("CLOUDFLARE_API_TOKEN"):
-        prompts = image_prompts(title, scenes)
-    else:
-        prompts = list(scenes)
+    prompts = list(scenes)
     cfg = load_cfg()
     watermark = cfg.get("watermark") or ""
     used_queue = []

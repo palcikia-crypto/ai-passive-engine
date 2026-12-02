@@ -11,6 +11,11 @@ import urllib.request
 
 import yaml
 
+try:
+    from bot import ideas
+except ImportError:
+    import ideas
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, "data")
 API = "https://api.telegram.org/bot{token}/{method}"
@@ -58,6 +63,8 @@ BRAND_COMMANDS = [
     {"command": "partner", "description": "Партнёрская программа 30%"},
     {"command": "subscribe", "description": "Оплатить подписку Stars"},
     {"command": "deploy", "description": "Собрать машину себе (для подписчиков)"},
+    {"command": "idea", "description": "ИИ-генератор: концепция канала"},
+    {"command": "connect", "description": "Подключить свой бот и канал"},
 ]
 
 GUIDES = [
@@ -146,6 +153,27 @@ def api(token, method, **params):
         headers={"Content-Type": "application/json"},
     )
     with urllib.request.urlopen(req, timeout=35) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def api_photo(token, chat_id, path, caption=""):
+    """sendPhoto multipart — для картинок (логотип идеи)."""
+    import uuid
+    b = "----pb" + uuid.uuid4().hex
+    with open(path, "rb") as f:
+        raw = f.read()
+    body = b""
+    for name, val in (("chat_id", str(chat_id)), ("caption", caption),
+                      ("parse_mode", "HTML")):
+        body += ("--" + b + "\r\nContent-Disposition: form-data; name=\"" + name
+                 + "\"\r\n\r\n" + val + "\r\n").encode("utf-8")
+    body += ("--" + b + "\r\nContent-Disposition: form-data; name=\"photo\"; "
+             "filename=\"logo.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n").encode("utf-8")
+    body += raw + ("\r\n--" + b + "--\r\n").encode("utf-8")
+    req = urllib.request.Request(
+        API.format(token=token, method="sendPhoto"), data=body,
+        headers={"Content-Type": "multipart/form-data; boundary=" + b})
+    with urllib.request.urlopen(req, timeout=60) as r:
         return json.loads(r.read().decode("utf-8"))
 
 
@@ -247,6 +275,60 @@ def handle_update(update, token, send):
                  kb([[{"text": "⭐ Оплатить — " + price, "callback": "subscribe"}]]))
         return
 
+    if data == "idea" or text.startswith("/idea"):
+        seed = str(chat_id) + "|" + str(int(time.time() // 86400))
+        c = ideas.idea_concept(seed)
+        send(chat_id, c["text"],
+             kb([[{"text": "\U0001f680 \u0421обрать такую машину", "callback": "deploy"}]]))
+        try:
+            logo = os.path.join(DATA, "idea_logo_%s.jpg" % chat_id)
+            ideas.make_logo_img(logo, c["name"], seed)
+            api_photo(token, chat_id, logo, ideas.LOGO_CAPTION)
+        except Exception as e:
+            print("idea logo:", str(e)[:100])
+        return
+
+    if data == "connect" or text.startswith("/connect"):
+        send(chat_id, ideas.CONNECT_HELP)
+        return
+
+    if text.startswith("/mybot"):
+        inst = load_json("instances.json", {}).get(str(chat_id))
+        if inst:
+            send(chat_id, "\U0001f50c <b>@" + inst.get("bot_username", "?") + "</b> \u2192 \u043aанал "
+                 + (inst.get("chat_id") or "id \u043dе \u0443казан")
+                 + "\n\U0001f512 \u0422окен \u043dе \u0441охранялся. /disconnect \u2014 \u0443брать.")
+        else:
+            send(chat_id, ideas.MYBOT_EMPTY)
+        return
+
+    if text.startswith("/disconnect"):
+        inst = load_json("instances.json", {})
+        if str(chat_id) in inst:
+            del inst[str(chat_id)]
+            save_json("instances.json", inst)
+        send(chat_id, "\U0001f50c \u041eтключено.")
+        return
+
+    if not cb and ideas.looks_like_token(text):
+        parts = text.split()
+        tok, chat_ref = parts[0], (parts[1] if len(parts) > 1 else "")
+        try:
+            me = api(tok, "getMe").get("result") or {}
+        except Exception as e:
+            send(chat_id, ideas.CONNECT_BAD.format(err=str(e)[:60]))
+            return
+        if not me.get("username"):
+            send(chat_id, ideas.CONNECT_BAD.format(err="Telegram не ответил"))
+            return
+        inst = load_json("instances.json", {})
+        inst[str(chat_id)] = {"user_id": str(chat_id), "username": username,
+                              "bot_username": me.get("username"), "bot_id": me.get("id"),
+                              "chat_id": chat_ref, "at": int(time.time())}
+        save_json("instances.json", inst)
+        send(chat_id, ideas.CONNECT_OK.format(bot=me.get("username")))
+        return
+
     if data == "partner" or text.startswith("/partner"):
         body = (
             "🤝 <b>Партнёрская программа</b>\n\n"
@@ -309,6 +391,8 @@ def handle_update(update, token, send):
              [{"text": "🎁 Бесплатный гайд", "callback": "guide"}],
              [{"text": "💰 Схема дня — заработок", "callback": "scheme"}],
              [{"text": "🛠 Хочу себе такое", "callback": "deploy"}],
+             [{"text": ideas.IDEA_LABEL, "callback": "idea"},
+              {"text": ideas.CONNECT_LABEL, "callback": "connect"}],
              [{"text": "📣 Поделиться ботом",
                "url": "https://t.me/share/url?url=https://t.me/" + bot_user
                       + "&text=Контент-машина: канал на автопилоте"}]],
