@@ -4,6 +4,7 @@ import html
 import json
 import os
 import sys
+import time
 import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -72,12 +73,21 @@ def main():
         body += f.read()
     body += ("\r\n--" + BOUNDARY + "--\r\n").encode()
 
-    req = urllib.request.Request(
-        API.format(token), data=body,
-        headers={"Content-Type": "multipart/form-data; boundary=" + BOUNDARY},
-        method="POST")
-    with urllib.request.urlopen(req, timeout=120) as r:
-        res = json.loads(r.read().decode())
+    res = None
+    for attempt in range(1, 4):
+        req = urllib.request.Request(
+            API.format(token), data=body,
+            headers={"Content-Type": "multipart/form-data; boundary=" + BOUNDARY},
+            method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=120) as r:
+                res = json.loads(r.read().decode())
+            break
+        except Exception as e:
+            print("попытка", attempt, "— сеть:", str(e)[:120])
+            time.sleep(5 * attempt)
+    if res is None:
+        sys.exit("Telegram недоступен после 3 попыток")
     if not res.get("ok"):
         sys.exit("Telegram error: " + json.dumps(res)[:300])
     print("OK: пост с постером отправлен в", chat_id)
