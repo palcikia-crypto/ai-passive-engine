@@ -55,8 +55,18 @@ python brain/generate.py --dry-run   # или полный прогон для �
 python video/make_video.py --scenes 2 --size 540x960   # быстрый тест
 ```
 
-## Этап 2 — медиа (Google Colab)
-Открой `colab/generate_media.ipynb` в [Colab](https://colab.research.google.com/) через **File → Open notebook → GitHub**: генерация картинок-обложек на бесплатных GPU, сохранение в Google Drive.
+## Топ-качество фонов: два рычага
+
+### 1. Секреты Cloudflare (главный)
+Добавь `CLOUDFLARE_ACCOUNT_ID` + `CLOUDFLARE_API_TOKEN` (право Workers AI: Edit) — и картинки начнёт рисовать SDXL, а промпты планировать Llama-70B. Стабильно и в тему.
+
+### 2. Google Colab (параллельно)
+Открой `colab/generate_media.ipynb` в [Colab](https://colab.research.google.com/) через **File → Open notebook → GitHub**, вставь GitHub-токен ([создать](https://github.com/settings/tokens/new?scopes=repo&description=colab-backgrounds)) → SDXL-turbo нарисует фоны на GPU и зальёт их в `assets/queue/` репо. Следующая сборка видео заберёт их автоматически.
+
+## Настройки презентации (brain/topics.yaml → config)
+- `footer` — партнёрская ссылка: в постах и в описании видео
+- `watermark` — например `@my_channel`: подпись канала в углу каждого кадра
+- `cta` — текст концевой заставки видео (по умолчанию уже включена)
 
 ## Дисклеймер
 Доход не гарантирован. Первые недели — рост аудитории, монетизация обычно со 2–3 месяца.
