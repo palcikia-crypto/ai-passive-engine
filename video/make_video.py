@@ -100,18 +100,14 @@ def image_prompts(title, scenes):
         "сцене, конкретные предметы и действия, без текста на картинке. "
         "Верни СТРОГО JSON-массив из " + str(len(scenes)) + " строк.\n\n"
         "Тема видео: " + title + "\nСцены:\n" + texts)
-    for attempt in range(2):
+    for attempt in range(3):
         try:
-            raw = cf_text(prompt) if attempt == 0 else pollinations_text(prompt)
+            if attempt == 0:
+                raw = cf_text(prompt)
+            else:
+                raw = pollinations_text(prompt)
             if not raw:
                 raise RuntimeError("empty")
-            m = re.search(r"\[.*\]", raw, re.S)
-            arr = json.loads(m.group(0))
-            if isinstance(arr, list) and len(arr) >= len(scenes):
-                return [re.sub(r"\s+", " ", str(x)).strip()[:400] for x in arr[:len(scenes)]]
-        except Exception as e:
-            print("Планировщик промптов, попытка", attempt + 1, ":", str(e)[:100])
-            time.sleep(15)
             m = re.search(r"\[.*\]", raw, re.S)
             arr = json.loads(m.group(0))
             if isinstance(arr, list) and len(arr) >= len(scenes):
