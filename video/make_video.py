@@ -1,28 +1,38 @@
-"""Сборка вертикального видео с русской озвучкой — полностью бесплатно и без ключей.
+"""Сборка вертикального Shorts-видео с русской озвучкой — бесплатно, без ключей.
 
-Сцены: абзацы из output/post.md
-Картинки: image.pollinations.ai (keyless)
-Голос: edge-tts (русские голоса Microsoft, keyless)
-Сборка: ffmpeg (или imageio-ffmpeg как fallback)
+Сцены: абзацы output/post.md + субтитры в стиле TikTok на каждой сцене.
+Фоны: Workers AI SDXL -> Pollinations flux -> чистый градиент (локально).
+Голос: один голос на всё видео (edge-tts -> gTTS -> тишина).
+Сборка: ffmpeg (или imageio-ffmpeg как fallback).
 """
 
 import argparse
 import asyncio
+import datetime as dt
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import textwrap
+import time
 import urllib.parse
 import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 POLLINATIONS_TEXT = "https://text.pollinations.ai/openai"
-POLLINATIONS_IMG = "https://image.pollinations.ai/prompt/{}?width={}&height={}&nologo=true&seed={}"
+POLLINATIONS_IMG = ("https://image.pollinations.ai/prompt/{}?width={}&height={}"
+                    "&nologo=true&model=flux&seed={}")
 
-STYLE = ", vertical composition, high detail, cinematic lighting, digital art"
+SHOT_STYLES = [
+    "wide cinematic establishing shot",
+    "close-up detail shot, shallow depth of field",
+    "dramatic low-angle shot, moody lighting",
+    "overhead top-down view, clean composition",
+]
+STYLE = ", vertical composition, highly detailed, cinematic lighting, digital art"
 
 
 def find_ffmpeg():
@@ -46,7 +56,7 @@ def read_post(path):
     return title, scenes or [title]
 
 
-def pollinations_text(prompt):
+def pollinations_text(prompt, timeout=60):
     body = json.dumps({
         "model": "openai",
         "messages": [{"role": "user", "content": prompt}],
@@ -54,7 +64,7 @@ def pollinations_text(prompt):
     req = urllib.request.Request(
         POLLINATIONS_TEXT, data=body,
         headers={"Content-Type": "application/json"}, method="POST")
-    with urllib.request.urlopen(req, timeout=120) as r:
+    with urllib.request.urlopen(req, timeout=timeout) as r:
         data = json.loads(r.read().decode())
     if isinstance(data, dict):
         return (data.get("choices", [{}])[0].get("message", {}).get("content")
@@ -62,26 +72,30 @@ def pollinations_text(prompt):
     return str(data)
 
 
-def image_prompts(title, scenes, count):
-    texts = "\n".join("- " + s[:300] for s in scenes[:count])
+def image_prompts(title, scenes):
+    """Английские промпты по каждой сцене; при сбое — заголовок + разные ракурсы."""
+    texts = "\n".join("- " + s[:250] for s in scenes)
     prompt = (
-        "Дан заголовок видео и список сцен. Для каждой сцы придумай ОДНУ строку — "
-        "короткий промпт на английском для генератора изображений (что изображено, "
-        "без текста на картинке). Верни СТРОГО JSON-массив из "
-        + str(len(scenes[:count])) + " строк, без пояснений.\n\n"
-        "Заголовок: " + title + "\nСцены:\n" + texts)
-    try:
-        raw = pollinations_text(prompt)
-        m = re.search(r"\[.*\]", raw, re.S)
-        arr = json.loads(m.group(0))
-        if isinstance(arr, list) and len(arr) >= len(scenes[:count]):
-            return [str(x) for x in arr[:len(scenes[:count])]]
-    except Exception as e:
-        print("Промпты через ИИ не вышли:", e)
-    return [title + STYLE] * len(scenes[:count])
+        "Дано видео и его сцены. Для каждой сцены придумай ОДНУ строку — короткий "
+        "промпт на английском для генератора изображений: что именно происходит в "
+        "сцене, конкретные предметы и действия, без текста на картинке. "
+        "Верни СТРОГО JSON-массив из " + str(len(scenes)) + " строк.\n\n"
+        "Тема видео: " + title + "\nСцены:\n" + texts)
+    for attempt in range(2):
+        try:
+            raw = pollinations_text(prompt)
+            m = re.search(r"\[.*\]", raw, re.S)
+            arr = json.loads(m.group(0))
+            if isinstance(arr, list) and len(arr) >= len(scenes):
+                return [re.sub(r"\s+", " ", str(x)).strip()[:400] for x in arr[:len(scenes)]]
+        except Exception as e:
+            print("Планировщик промптов, попытка", attempt + 1, ":", str(e)[:100])
+            time.sleep(3)
+    base = title + STYLE
+    return [base + ", " + SHOT_STYLES[i % len(SHOT_STYLES)] for i in range(len(scenes))]
 
 
-def cf_image(prompt, path, size, seed):
+def cf_image(prompt, path, seed):
     acc = os.environ.get("CLOUDFLARE_ACCOUNT_ID")
     token = os.environ.get("CLOUDFLARE_API_TOKEN")
     if not acc or not token:
@@ -99,71 +113,114 @@ def cf_image(prompt, path, size, seed):
             f.write(base64.b64decode(data["result"]["image"]))
         return True
     except Exception as e:
-        print("Workers AI SDXL:", e)
+        print("Workers AI SDXL:", str(e)[:120])
         return False
 
 
 def pollinations_image(prompt, path, size, seed):
     url = POLLINATIONS_IMG.format(urllib.parse.quote(prompt, safe=""),
                                   size[0], size[1], seed)
-    for attempt in range(2):
+    for attempt in range(3):
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-            with urllib.request.urlopen(req, timeout=180) as r:
+            with urllib.request.urlopen(req, timeout=240) as r:
                 data = r.read()
             if len(data) > 10000:
                 with open(path, "wb") as f:
                     f.write(data)
                 return True
         except Exception as e:
-            print("Картинка попытка", attempt + 1, ":", e)
+            print("Pollinations, попытка", attempt + 1, ":", str(e)[:100])
+            time.sleep(4)
     return False
 
 
-def slide_image(text, path, size, idx):
-    """Локальная запасная сцена: градиент + текст. Работает без интернета."""
-    from PIL import Image, ImageDraw, ImageFont
+def load_font(px):
+    from PIL import ImageFont
+    for fp in ["/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+               "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"]:
+        if os.path.exists(fp):
+            return ImageFont.truetype(fp, px)
+    try:
+        return ImageFont.load_default(size=px)
+    except TypeError:
+        return ImageFont.load_default()
+
+
+def _wrap(draw, text, font, max_w):
+    lines = []
+    for para in text.split("\n"):
+        cur = ""
+        for word in para.split():
+            test = (cur + " " + word).strip()
+            if draw.textlength(test, font=font) <= max_w:
+                cur = test
+            else:
+                if cur:
+                    lines.append(cur)
+                cur = word
+        if cur:
+            lines.append(cur)
+    return lines
+
+
+def draw_caption(img, text, zone):
+    """Текст с чёрной обводкой на полупрозрачной плашке. zone: 'top' | 'bottom'."""
+    from PIL import Image, ImageDraw
+    w, h = img.size
+    overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(overlay)
+    px = max(30, w // 22)
+    font = load_font(px)
+    max_w = int(w * 0.88)
+    lines = _wrap(d, text, font, max_w)
+    lh = font.getbbox("Агj")[3] + int(px * 0.42)
+    total = lh * len(lines)
+    x0 = int(w * 0.06)
+    if zone == "top":
+        y = int(h * 0.10)
+    else:
+        y = h - total - int(h * 0.16)
+    pad = int(px * 0.55)
+    d.rounded_rectangle(
+        [x0 - pad, y - pad, w - x0 + pad, y + total + pad],
+        radius=px // 2, fill=(0, 0, 0, 150))
+    yy = y
+    for line in lines:
+        lw = d.textlength(line, font=font)
+        d.text(((w - lw) // 2, yy), line, font=font,
+               fill=(255, 255, 255, 255),
+               stroke_width=max(2, px // 12), stroke_fill=(0, 0, 0, 255))
+        yy += lh
+    return Image.alpha_composite(img.convert("RGBA"), overlay).convert("RGB")
+
+
+def make_background(prompt, path, size, seed):
+    if cf_image(prompt, path, seed):
+        return "workers-ai-sdxl"
+    if pollinations_image(prompt, path, size, seed):
+        return "pollinations-flux"
+    from PIL import Image, ImageDraw
     w, h = size
-    base = [(25 + 37 * idx) % 256, (60 + 53 * idx) % 256, (110 + 71 * idx) % 256]
+    base = [(25 + 37 * seed) % 256, (60 + 53 * seed) % 256, (110 + 71 * seed) % 256]
     top = tuple(min(c + 40, 255) for c in base)
     img = Image.new("RGB", (w, h), top)
     d = ImageDraw.Draw(img)
     for y in range(h):
         t = y / h
-        color = tuple(int(top[i] * (1 - t) + base[i] * 0.35 * t) for i in range(3))
-        d.line([(0, y), (w, y)], fill=color)
-    font = None
-    for fp in ["/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-               "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"]:
-        if os.path.exists(fp):
-            font = ImageFont.truetype(fp, max(28, w // 16))
-            break
-    if font is None:
-        try:
-            font = ImageFont.load_default(size=max(28, w // 16))
-        except TypeError:
-            font = ImageFont.load_default()
-    lines = __import__("textwrap").wrap(text, width=max(16, w // 34)) or [text]
-    lh = (font.getbbox("Аг")[3] + 14) if hasattr(font, "getbbox") else 40
-    total = lh * len(lines)
-    y = max(60, h // 2 - total // 2)
-    for line in lines:
-        bbox = d.textbbox((0, 0), line, font=font)
-        x = (w - (bbox[2] - bbox[0])) // 2
-        d.text((x + 3, y + 3), line, font=font, fill=(0, 0, 0))
-        d.text((x, y), line, font=font, fill=(255, 255, 255))
-        y += lh
+        d.line([(0, y), (w, y)],
+               fill=tuple(int(top[i] * (1 - t) + base[i] * 0.35 * t) for i in range(3)))
     img.save(path, "JPEG", quality=88)
-    return True
+    return "gradient"
 
 
-def get_image(scene_text, prompt, path, size, seed):
-    if cf_image(prompt, path, size, seed):
-        return "workers-ai-sdxl"
-    if pollinations_image(prompt, path, size, seed):
-        return "pollinations"
-    slide_image(scene_text, path, size, seed)
-    return "local-slide"
+def compose_scene(bg_path, out_path, title, caption, is_first):
+    from PIL import Image
+    img = Image.open(bg_path).convert("RGB")
+    if is_first:
+        img = draw_caption(img, title, "top")
+    img = draw_caption(img, caption, "bottom")
+    img.save(out_path, "JPEG", quality=90)
 
 
 def tts(text, voice, path):
@@ -177,43 +234,42 @@ def tts(text, voice, path):
 VOICES = ["ru-RU-DmitryNeural", "ru-RU-SvetlanaNeural"]
 
 
+def audio_duration(path):
+    from mutagen.mp3 import MP3
+    return MP3(path).info.length
+
+
 def make_voice(ffmpeg, text, preferred, path):
-    import time
     for voice in [preferred] + [v for v in VOICES if v != preferred]:
-        for attempt in range(2):
+        for attempt in range(3):
             try:
                 tts(text, voice, path)
                 if audio_duration(path) > 0.3:
                     return voice
             except Exception as e:
-                print("  TTS", voice, "попытка", attempt + 1, ":", str(e)[:120])
-                time.sleep(2)
+                print("  TTS", voice, "попытка", attempt + 1, ":", str(e)[:100])
+                time.sleep(3)
     try:
         from gtts import gTTS
         gTTS(text=text, lang="ru").save(path)
         if audio_duration(path) > 0.3:
             return "gTTS-ru"
     except Exception as e:
-        print("  TTS gTTS:", str(e)[:120])
-    r = subprocess.run([ffmpeg, "-y", "-f", "lavfi",
-                        "-i", "anullsrc=r=44100:cl=mono", "-t", "6",
-                        "-q:a", "9", path], capture_output=True)
-    if r.returncode != 0:
-        sys.exit("Не удалось создать даже тихую дорожку")
+        print("  TTS gTTS:", str(e)[:100])
+    subprocess.run([ffmpeg, "-y", "-f", "lavfi",
+                    "-i", "anullsrc=r=44100:cl=mono", "-t", "6",
+                    "-q:a", "9", path], capture_output=True)
     return "silent"
-
-
-def audio_duration(path):
-    from mutagen.mp3 import MP3
-    return MP3(path).info.length
 
 
 def build_scene(ffmpeg, img, audio, dur, path, size):
     w, h = size
+    frames = max(2, int(dur * 30))
     vf = (
         "[0:v]scale={w}:{h},setsar=1,fps=30,"
         "zoompan=z='min(1.0+0.0009*on,1.20)':x='iw/2-(iw/zoom/2)'"
-        ":y='ih/2-(ih/zoom/2)':d=1:s={w}x{h}:fps=30[v]"
+        ":y='ih/2-(ih/zoom/2)':d=1:s={w}x{h}:fps=30,"
+        "fade=t=in:st=0:d=0.25[v]"
     ).format(w=w, h=h)
     cmd = [ffmpeg, "-y", "-loop", "1", "-t", "%.2f" % dur, "-i", img,
            "-i", audio, "-filter_complex", vf,
@@ -257,37 +313,38 @@ def main():
     count = max(1, min(args.scenes, len(scenes)))
     scenes = scenes[:count]
 
-    import datetime as dt
     out = args.out or os.path.join(
-        ROOT, "output", "videos",
-        dt.date.today().isoformat() + ".mp4")
+        ROOT, "output", "videos", dt.date.today().isoformat() + ".mp4")
     os.makedirs(os.path.dirname(out), exist_ok=True)
     work = args.workdir or out + ".work"
     os.makedirs(work, exist_ok=True)
     ffmpeg = find_ffmpeg()
-    print("ffmpeg:", ffmpeg)
 
     print("Планирую сцены...")
-    prompts = [p + STYLE for p in image_prompts(title, scenes, count)]
+    prompts = image_prompts(title, scenes)
 
     files = []
+    voice_used = None
     for i, (scene, prompt) in enumerate(zip(scenes, prompts)):
         print("Сцена", i + 1, "/", count)
-        img = os.path.join(work, "img_%d.jpg" % i)
+        bg = os.path.join(work, "bg_%d.jpg" % i)
+        frame = os.path.join(work, "frame_%d.jpg" % i)
         audio = os.path.join(work, "voice_%d.mp3" % i)
         part = os.path.join(work, "scene_%d.mp4" % i)
-        src = get_image(scene, prompt, img, size, seed=i + 1)
+
+        src = make_background(prompt, bg, size, seed=i + 7)
+        compose_scene(bg, frame, title, scene, is_first=(i == 0))
         print("  фон:", src)
-        voice = make_voice(ffmpeg, scene, args.voice, audio)
-        print("  голос:", voice)
-        dur = audio_duration(audio) + 0.6
-        build_scene(ffmpeg, img, audio, dur, part, size)
+
+        voice_used = make_voice(ffmpeg, scene, args.voice, audio)
+        print("  голос:", voice_used)
+        dur = audio_duration(audio) + 0.7
+        build_scene(ffmpeg, frame, audio, dur, part, size)
         files.append(part)
 
     concat(ffmpeg, files, out)
     shutil.rmtree(work, ignore_errors=True)
-    mb = os.path.getsize(out) / 1e6
-    print("OK:", out, "(%.1f MB)" % mb)
+    print("OK:", out, "(%.1f MB)" % (os.path.getsize(out) / 1e6))
 
 
 if __name__ == "__main__":
