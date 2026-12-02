@@ -37,6 +37,24 @@ python brain/generate.py --dry-run
 - **Партнёрские ссылки**: впиши ссылку в `config.footer` в `brain/topics.yaml` — она добавится в конец каждого поста
 - Дальше: Telegram Stars, платный бот, цифровые товары (Gumroad)
 
+## Видео-генератор (Shorts с русской озвучкой) 🎬
+
+Workflow **Video generator** (Пн/Ср/Пт) автоматически:
+1. Берёт свежий пост из `output/post.md`, режет на 4 сцены
+2. Рисует фон для каждой сцены: Workers AI SDXL → Pollinations → локальная плашка (всегда сработает)
+3. Озвучивает русским голосом: `ru-RU-DmitryNeural` → `ru-RU-SvetlanaNeural` → gTTS → тишина (всегда сработает)
+4. Собирает вертикальное 1080×1920 (эффект Ken Burns) через ffmpeg
+5. Отправляет видео в Telegram + кладёт в артефакты Actions и архив `output/videos/`
+
+Настройки в `video/make_video.py`: `--voice` (любой ru-RU голос Microsoft), `--scenes` (число сцен), `--size 1080x1920` (вертикальный Shorts/Reels).
+
+Локальный тест:
+```bash
+pip install -r video/requirements.txt
+python brain/generate.py --dry-run   # или полный прогон для реального поста
+python video/make_video.py --scenes 2 --size 540x960   # быстрый тест
+```
+
 ## Этап 2 — медиа (Google Colab)
 Открой `colab/generate_media.ipynb` в [Colab](https://colab.research.google.com/) через **File → Open notebook → GitHub**: генерация картинок-обложек на бесплатных GPU, сохранение в Google Drive.
 

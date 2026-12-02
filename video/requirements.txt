@@ -1,0 +1,6 @@
+edge-tts
+mutagen
+imageio-ffmpeg
+pyyaml
+Pillow
+gTTS
