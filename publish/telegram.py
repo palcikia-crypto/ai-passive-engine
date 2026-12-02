@@ -16,13 +16,31 @@ API = "https://api.telegram.org/bot{}/{}"
 MAX_LEN = 4096
 
 
-def send(token, chat_id, text):
-    body = json.dumps({
+def _keyboard():
+    try:
+        import yaml
+        path = os.path.join(ROOT, "brain", "topics.yaml")
+        with open(path, encoding="utf-8") as f:
+            cfg = (yaml.safe_load(f) or {}).get("config") or {}
+        buttons = [b for b in (cfg.get("buttons") or []) if b.get("url")]
+        if buttons:
+            return json.dumps({"inline_keyboard": [
+                [{"text": b.get("text", "Подробнее"), "url": b["url"]} for b in buttons]]})
+    except Exception:
+        pass
+    return None
+
+
+def send(token, chat_id, text, reply_markup=None):
+    payload = {
         "chat_id": chat_id,
         "text": text,
         "parse_mode": "HTML",
         "disable_web_page_preview": False,
-    }).encode()
+    }
+    if reply_markup:
+        payload["reply_markup"] = reply_markup
+    body = json.dumps(payload).encode()
     req = urllib.request.Request(
         API.format(token, "sendMessage"), data=body,
         headers={"Content-Type": "application/json"}, method="POST")
@@ -76,16 +94,18 @@ def main():
     title = lines[0].lstrip("# ").strip()
     body = lines[1].strip() if len(lines) > 1 else ""
     text = _compose(title, body, _cfg())
+    kb = _keyboard()
 
     for i in range(0, len(text), MAX_LEN):
         chunk = text[i:i + MAX_LEN]
+        markup = kb if i + MAX_LEN >= len(text) else None
         try:
-            send(token, chat_id, chunk)
+            send(token, chat_id, chunk, markup)
         except urllib.error.HTTPError as e:
             if e.code == 429:
                 wait = int(e.headers.get("Retry-After", "10"))
                 time.sleep(wait + 1)
-                send(token, chat_id, chunk)
+                send(token, chat_id, chunk, markup)
             else:
                 sys.exit("Telegram error HTTP " + str(e.code) + ": " + e.read().decode())
         print("OK: отправлено в", chat_id)

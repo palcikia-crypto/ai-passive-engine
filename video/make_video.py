@@ -772,6 +772,20 @@ def main():
     used_queue = []
 
     files = []
+    poster_path = None
+    try:
+        studio_dir = os.path.join(ROOT, "studio")
+        if studio_dir not in sys.path:
+            sys.path.insert(0, studio_dir)
+        import make_poster as mp
+        poster_path = os.path.join(work, "poster.jpg")
+        mp.make_poster(title, topic_keywords(title), poster_path, size=size,
+                       cta=None, watermark=watermark)
+        print("Постер-интро: OK")
+    except Exception as e:
+        print("Постер не удался (", str(e)[:80], ") — обычные фоны")
+        poster_path = None
+
     voice_used = args.voice
     for i, (scene, prompt) in enumerate(zip(scenes, prompts)):
         print("Сцена", i + 1, "/", count)
@@ -780,15 +794,21 @@ def main():
         audio = os.path.join(work, "voice_%d.mp3" % i)
         part = os.path.join(work, "scene_%d.mp4" % i)
 
-        q = queue_background(i, bg)
-        if q:
-            src = "colab-sdxl (очередь)"
-            used_queue.append(q)
+        if i == 0 and poster_path and os.path.exists(poster_path):
+            shutil.copyfile(poster_path, bg)
+            src = "poster (интро)"
+            compose_scene(bg, frame, "", scene, is_first=False,
+                          watermark="")
         else:
-            theme = topic_keywords(title + " " + scene[:200])
-            src = make_background(prompt, bg, size, seed=i + 7, theme=theme)
-        compose_scene(bg, frame, title, scene, is_first=(i == 0),
-                      watermark=watermark)
+            q = queue_background(i, bg)
+            if q:
+                src = "colab-sdxl (очередь)"
+                used_queue.append(q)
+            else:
+                theme = topic_keywords(title + " " + scene[:200])
+                src = make_background(prompt, bg, size, seed=i + 7, theme=theme)
+            compose_scene(bg, frame, title, scene, is_first=(i == 0),
+                          watermark=watermark)
         print("  фон:", src)
 
         voice_used = make_voice(ffmpeg, scene, voice_used, audio)

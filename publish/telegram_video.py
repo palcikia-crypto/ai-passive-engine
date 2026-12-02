@@ -62,10 +62,17 @@ def main():
     except Exception:
         pass
 
-    body = multipart({"chat_id": chat_id, "caption": caption,
-                      "parse_mode": "HTML",
-                      "supports_streaming": "true"},
-                     "video", video)
+    try:
+        buttons = [b for b in (cfg.get("buttons") or []) if b.get("url")]
+    except Exception:
+        buttons = []
+    fields = {"chat_id": chat_id, "caption": caption,
+              "parse_mode": "HTML", "supports_streaming": "true"}
+    if buttons:
+        fields["reply_markup"] = json.dumps({"inline_keyboard": [
+            [{"text": b.get("text", "Подробнее"), "url": b["url"]} for b in buttons]]})
+
+    body = multipart(fields, "video", video)
     req = urllib.request.Request(
         API_VIDEO.format(token), data=body,
         headers={"Content-Type": "multipart/form-data; boundary=" + BOUNDARY},
