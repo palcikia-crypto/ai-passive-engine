@@ -122,6 +122,26 @@ def _cover(img, size):
     return ImageOps.fit(img.convert("RGB"), size)
 
 
+def _http_get(url, timeout=90, tries=3):
+    """GET с ретраями и паузой на 429/5xx."""
+    last = None
+    for i in range(tries):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "ai-passive-engine/1.0"})
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return r.read()
+        except urllib.error.HTTPError as e:
+            last = e
+            if e.code in (429, 500, 502, 503):
+                time.sleep(12 * (i + 1))
+                continue
+            raise
+        except Exception as e:
+            last = e
+            time.sleep(5)
+    raise last
+
+
 def _commons_saturation(img):
     from PIL import Image
     small = img.convert("RGB").resize((64, 64))
@@ -161,9 +181,7 @@ def _commons_query(query, path, size, seed):
     order = cands[seed % len(cands):] + cands[:seed % len(cands)]
     for _, u in order[:6]:
         try:
-            req = urllib.request.Request(u, headers={"User-Agent": "ai-passive-engine/1.0"})
-            with urllib.request.urlopen(req, timeout=120) as r:
-                raw = r.read()
+            raw = _http_get(u, 120)
             img = _cover(Image.open(io.BytesIO(raw)), size)
             if _commons_saturation(img) < 28:
                 continue
@@ -485,12 +503,136 @@ def make_endcard(path, size, cfg):
     img.save(path, "JPEG", quality=92)
 
 
-def make_background(prompt, path, size, seed, kw_en=None):
+RU_THEMES = [
+    ("нейросет", "ai"), ("искусственн", "ai"), ("ии", "ai"), ("llm", "ai"),
+    ("автоматиз", "automation"), ("робот", "automation"),
+    ("telegram", "smartphone"), ("телеграм", "smartphone"),
+    ("канал", "smartphone"), ("подписк", "smartphone"),
+    ("бот", "automation"),
+    ("colab", "datacenter"), ("gpu", "datacenter"), ("сервер", "datacenter"),
+    ("cloudflare", "datacenter"), ("датацентр", "datacenter"),
+    ("github", "coding"), ("гитхаб", "coding"), ("python", "coding"),
+    ("код", "coding"), ("промпт", "coding"), ("цифров", "coding"),
+    ("доход", "money"), ("зарабат", "money"), ("деньг", "money"),
+    ("финанс", "money"), ("монетизац", "money"), ("рынок", "money"),
+    ("gumroad", "shopping"), ("продав", "shopping"), ("магазин", "shopping"),
+    ("товар", "shopping"), ("шаблон", "shopping"), ("гайд", "shopping"),
+    ("бизнес", "business"), ("стартап", "business"), ("сервис", "business"),
+    ("ошибк", "business"), ("нович", "business"), ("обучен", "business"),
+    ("безопасн", "security"), ("секрет", "security"),
+    ("контент", "video"), ("видео", "video"),
+]
+
+THEME_CATEGORIES = {
+    "ai": ["Robotics", "Data centers", "Humanoid robots"],
+    "automation": ["Robotics", "Industrial robots", "Data centers"],
+    "datacenter": ["Data centers", "Server rooms"],
+    "coding": ["Laptops", "Source code", "Computer keyboards"],
+    "money": ["Banknotes", "Coins", "Stock exchanges"],
+    "smartphone": ["Smartphones", "Mobile phones"],
+    "shopping": [ "Shopping carts", "Online shopping"],
+    "security": ["Padlocks", "Key locks"],
+    "video": ["Video cameras", "Camcorders"],
+    "business": ["Office buildings", "Laptops", "Meetings"],
+}
+
+COMMONS_STOPWORDS = ("diagram", "chart", "graph", "logo", "screenshot",
+                     "scheme", "map of", "book", "poster", "cover",
+                     "stamp", "envelope", "coat of arms", "flag of",
+                     "conference", "lecture", "presentation", "certificate",)
+
+
+def topic_keywords(text):
+    """Локально (без сети) определяет тему текста -> ключ темы для фото."""
+    import re
+    for w in re.findall(r"[а-яёa-z]+", (text or "").lower()):
+        for key, theme in RU_THEMES:
+            if w.startswith(key):
+                return theme
+    return "business"
+
+
+def _commons_category_files(cats, seed):
+    titles = []
+    for cat in cats[:3]:
+        api = ("https://commons.wikimedia.org/w/api.php?action=query&format=json"
+               "&list=categorymembers&cmtype=file&cmlimit=30&cmtitle=Category:"
+               + urllib.parse.quote(cat))
+        try:
+            data = json.loads(_http_get(api, 60).decode())
+        except Exception:
+            continue
+        low = [t for t in (m["title"] for m in (data.get("query") or {}).get("categorymembers") or [])
+               if not any(s in t.lower() for s in COMMONS_STOPWORDS)]
+        titles.extend(low)
+        if len(titles) >= 30:
+            break
+    if not titles:
+        return []
+    infos = []
+    for i in range(0, len(titles), 10):
+        chunk = titles[i:i + 10]
+        api = ("https://commons.wikimedia.org/w/api.php?action=query&format=json"
+               "&titles=" + urllib.parse.quote("|".join(chunk)) +
+               "&prop=imageinfo&iiprop=url%7Cmime%7Csize&iiurlwidth=1280")
+        data = json.loads(_http_get(api, 60).decode())
+        for p in ((data.get("query") or {}).get("pages") or {}).values():
+            for info in p.get("imageinfo") or []:
+                if (info.get("mime") or "") != "image/jpeg":
+                    continue
+                w, h = info.get("width") or 0, info.get("height") or 0
+                if w < 800 or w <= h:
+                    continue
+                u = (info.get("thumburl") or info.get("url") or "").split("?")[0]
+                if u:
+                    infos.append((w, u))
+    infos.sort(reverse=True)
+    return [u for _, u in infos]
+
+
+def _commons_save(urls, path, size, seed, limit=6):
+    from PIL import Image, ImageDraw
+    import io
+    order = urls[seed % len(urls):] + urls[:seed % len(urls)]
+    for u in order[:limit]:
+        try:
+            raw = _http_get(u, 120)
+            img = _cover(Image.open(io.BytesIO(raw)), size)
+            if _commons_saturation(img) < 28:
+                continue
+            overlay = Image.new("RGBA", size, (12, 14, 24, 150))
+            img = Image.alpha_composite(img.convert("RGBA"), overlay).convert("RGB")
+            d = ImageDraw.Draw(img)
+            for y in range(0, size[1], 26):
+                d.line([(0, y), (size[0], y)], fill=(0, 0, 0, 8))
+            img.save(path, "JPEG", quality=90)
+            return True
+        except Exception as e:
+            print("Commons download:", str(e)[:80])
+    return False
+
+
+def commons_photo(theme, path, size, seed, fallback_query=None):
+    """Фото по теме: кураторские категории Commons -> поиск -> False."""
+    cats = THEME_CATEGORIES.get(theme) or THEME_CATEGORIES["business"]
+    try:
+        urls = _commons_category_files(cats, seed)
+        if urls and _commons_save(urls, path, size, seed):
+            return True
+    except Exception as e:
+        print("Commons categories:", str(e)[:100])
+    if fallback_query:
+        try:
+            return _commons_query(fallback_query, path, size, seed + 3)
+        except Exception:
+            return False
+    return False
+
+
+def make_background(prompt, path, size, seed, theme=None, fallback_query=None):
     if cf_image(prompt, path, seed):
         return "workers-ai-sdxl"
-    if pollinations_image(prompt, path, size, seed):
-        return "pollinations-flux"
-    if kw_en and commons_photo(kw_en, path, size, seed):
+    if theme and commons_photo(theme, path, size, seed, fallback_query):
         return "commons-photo"
     make_designed_bg(path, size, seed)
     return "designed-bg"
@@ -621,7 +763,10 @@ def main():
     ffmpeg = find_ffmpeg()
 
     print("Планирую сцены...")
-    prompts = image_prompts(title, scenes)
+    if os.environ.get("CLOUDFLARE_ACCOUNT_ID") and os.environ.get("CLOUDFLARE_API_TOKEN"):
+        prompts = image_prompts(title, scenes)
+    else:
+        prompts = list(scenes)
     cfg = load_cfg()
     watermark = cfg.get("watermark") or ""
     used_queue = []
@@ -640,10 +785,8 @@ def main():
             src = "colab-sdxl (очередь)"
             used_queue.append(q)
         else:
-            kw_en = (prompt or "").strip()
-            if not kw_en or sum(ord(c) > 127 for c in kw_en) > len(kw_en) * 0.2:
-                kw_en = translate_any(scene[:200]) or ""
-            src = make_background(prompt, bg, size, seed=i + 7, kw_en=kw_en)
+            theme = topic_keywords(title + " " + scene[:200])
+            src = make_background(prompt, bg, size, seed=i + 7, theme=theme)
         compose_scene(bg, frame, title, scene, is_first=(i == 0),
                       watermark=watermark)
         print("  фон:", src)
