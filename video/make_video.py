@@ -533,7 +533,7 @@ THEME_CATEGORIES = {
     "shopping": [ "Shopping carts", "Online shopping"],
     "security": ["Padlocks", "Key locks"],
     "video": ["Video cameras", "Camcorders"],
-    "business": ["Office buildings", "Laptops", "Meetings"],
+    "business": ["Laptops"],
 }
 
 COMMONS_STOPWORDS = ("diagram", "chart", "graph", "logo", "screenshot",
@@ -593,7 +593,7 @@ def _commons_category_files(cats, seed):
 def _commons_save(urls, path, size, seed, limit=6):
     from PIL import Image, ImageDraw
     import io
-    order = urls[seed % len(urls):] + urls[:seed % len(urls)]
+    order = urls[seed % min(len(urls), 8):] + urls[:seed % min(len(urls), 8)]
     for u in order[:limit]:
         try:
             raw = _http_get(u, 120)
