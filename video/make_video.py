@@ -91,6 +91,136 @@ def translate_ru_en(text):
     return None
 
 
+def translate_mymemory(text):
+    """Запасной безключевой переводчик."""
+    q = urllib.parse.quote(text[:400])
+    url = "https://mymemory.translated.net/get?q=" + q + "&langpair=ru|en"
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        data = json.loads(r.read().decode())
+    out = (data.get("responseData") or {}).get("translatedText") or ""
+    return out.strip() if out.strip() and "MYMEMORY WARNING" not in out else None
+
+
+def translate_any(text):
+    try:
+        t = translate_ru_en(text)
+        if t:
+            return t
+    except Exception:
+        pass
+    try:
+        return translate_mymemory(text)
+    except Exception:
+        return None
+
+
+def _cover(img, size):
+    from PIL import ImageOps
+    return ImageOps.fit(img.convert("RGB"), size)
+
+
+def _commons_saturation(img):
+    from PIL import Image
+    small = img.convert("RGB").resize((64, 64))
+    hsv = small.convert("HSV")
+    pixels = list(hsv.getdata())
+    if not pixels:
+        return 0
+    return sum(p[1] for p in pixels) / len(pixels)
+
+
+def _commons_query(query, path, size, seed):
+    api = ("https://commons.wikimedia.org/w/api.php?action=query&format=json"
+           "&generator=search&gsrnamespace=6&gsrlimit=12&prop=imageinfo"
+           "&iiprop=url%7Cmime%7Csize&iiurlwidth=1280&gsrsearch="
+           + urllib.parse.quote("filetype:bitmap " + query
+                                + " -banknote -coin -logo -map -diagram -scan -archive"))
+    req = urllib.request.Request(api, headers={"User-Agent": "ai-passive-engine/1.0"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        data = json.loads(r.read().decode())
+    pages = (data.get("query") or {}).get("pages") or {}
+    cands = []
+    for p in pages.values():
+        for info in p.get("imageinfo") or []:
+            if (info.get("mime") or "") != "image/jpeg":
+                continue
+            w = info.get("width") or 0
+            if w < 640:
+                continue
+            u = (info.get("thumburl") or info.get("url") or "").split("?")[0]
+            if u:
+                cands.append((w, u))
+    if not cands:
+        return False
+    cands.sort(reverse=True)
+    from PIL import Image, ImageDraw
+    import io
+    order = cands[seed % len(cands):] + cands[:seed % len(cands)]
+    for _, u in order[:6]:
+        try:
+            req = urllib.request.Request(u, headers={"User-Agent": "ai-passive-engine/1.0"})
+            with urllib.request.urlopen(req, timeout=120) as r:
+                raw = r.read()
+            img = _cover(Image.open(io.BytesIO(raw)), size)
+            if _commons_saturation(img) < 28:
+                continue
+            overlay = Image.new("RGBA", size, (12, 14, 24, 150))
+            img = Image.alpha_composite(img.convert("RGBA"), overlay).convert("RGB")
+            d = ImageDraw.Draw(img)
+            for y in range(0, size[1], 26):
+                d.line([(0, y), (size[0], y)], fill=(0, 0, 0, 8))
+            img.save(path, "JPEG", quality=90)
+            return True
+        except Exception as e:
+            print("Commons download:", str(e)[:80])
+    return False
+
+
+def commons_photo(query, path, size, seed):
+    """Реальное деловое фото из Wikimedia Commons — без ключей и лимитов."""
+    words = (query or "").split()
+    if not words:
+        return False
+    seen = set()
+    for n in (3, 5, 8):
+        q = " ".join(words[:n])
+        if q and q not in seen:
+            seen.add(q)
+            try:
+                if _commons_query(q, path, size, seed + n):
+                    return True
+            except Exception as e:
+                print("Commons:", str(e)[:100])
+    return False
+
+
+def make_designed_bg(path, size, seed):
+    """Премиальный motion-design фон: глубокий градиент + геометрия."""
+    from PIL import Image, ImageDraw
+    w, h = size
+    top = (16 + (seed * 9) % 14, 18 + (seed * 13) % 18, 30 + (seed * 21) % 30)
+    bot = (10, 10, 16)
+    img = Image.new("RGB", (w, h), top)
+    d = ImageDraw.Draw(img)
+    for y in range(h):
+        t = y / h
+        d.line([(0, y), (w, y)], fill=tuple(int(top[i] * (1 - t) + bot[i] * t) for i in range(3)))
+    ov = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    od = ImageDraw.Draw(ov)
+    for k in range(3):
+        r = int(w * (0.5 + 0.25 * k))
+        x = int(w * (0.15 + 0.3 * k)) - r // 2
+        y = int(h * (0.25 + 0.22 * ((seed + k) % 3))) - r // 2
+        od.ellipse([x, y, x + r, y + r], fill=(255, 255, 255, 14))
+    step = max(40, w // 14)
+    for x in range(-h, w + h, step):
+        od.line([(x, 0), (x + h, h)], fill=(255, 255, 255, 6), width=2)
+    img = Image.alpha_composite(img.convert("RGBA"), ov).convert("RGB")
+    img.save(path, "JPEG", quality=90)
+    return True
+
+
 def image_prompts(title, scenes):
     """Промпты к сценам: CF llama -> Pollinations -> перевод сцен -> заголовок."""
     texts = "\n".join("- " + s[:250] for s in scenes)
@@ -302,23 +432,15 @@ def make_endcard(path, size, cfg):
     img.save(path, "JPEG", quality=92)
 
 
-def make_background(prompt, path, size, seed):
+def make_background(prompt, path, size, seed, kw_en=None):
     if cf_image(prompt, path, seed):
         return "workers-ai-sdxl"
     if pollinations_image(prompt, path, size, seed):
         return "pollinations-flux"
-    from PIL import Image, ImageDraw
-    w, h = size
-    base = [(25 + 37 * seed) % 256, (60 + 53 * seed) % 256, (110 + 71 * seed) % 256]
-    top = tuple(min(c + 40, 255) for c in base)
-    img = Image.new("RGB", (w, h), top)
-    d = ImageDraw.Draw(img)
-    for y in range(h):
-        t = y / h
-        d.line([(0, y), (w, y)],
-               fill=tuple(int(top[i] * (1 - t) + base[i] * 0.35 * t) for i in range(3)))
-    img.save(path, "JPEG", quality=88)
-    return "gradient"
+    if kw_en and commons_photo(kw_en, path, size, seed):
+        return "commons-photo"
+    make_designed_bg(path, size, seed)
+    return "designed-bg"
 
 
 def compose_scene(bg_path, out_path, title, caption, is_first, watermark=""):
@@ -465,7 +587,10 @@ def main():
             src = "colab-sdxl (очередь)"
             used_queue.append(q)
         else:
-            src = make_background(prompt, bg, size, seed=i + 7)
+            kw_en = (prompt or "").strip()
+            if not kw_en or sum(ord(c) > 127 for c in kw_en) > len(kw_en) * 0.2:
+                kw_en = translate_any(scene[:200]) or ""
+            src = make_background(prompt, bg, size, seed=i + 7, kw_en=kw_en)
         compose_scene(bg, frame, title, scene, is_first=(i == 0),
                       watermark=watermark)
         print("  фон:", src)
