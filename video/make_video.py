@@ -72,8 +72,27 @@ def pollinations_text(prompt, timeout=60):
     return str(data)
 
 
+def translate_ru_en(text):
+    """Безключевой перевод через Google Translate (клиентский gtx-эндпоинт)."""
+    q = urllib.parse.quote(text[:400])
+    url = ("https://translate.googleapis.com/translate_a/single"
+           "?client=gtx&sl=ru&tl=en&dt=t&q=" + q)
+    for attempt in range(2):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=30) as r:
+                data = json.loads(r.read().decode())
+            out = "".join(seg[0] for seg in data[0] if seg and seg[0])
+            if out.strip():
+                return out.strip()
+        except Exception as e:
+            print("Перевод, попытка", attempt + 1, ":", str(e)[:100])
+            time.sleep(3)
+    return None
+
+
 def image_prompts(title, scenes):
-    """Английские промпты по каждой сцене; при сбое — заголовок + разные ракурсы."""
+    """Промпты к сценам: ИИ-планировщик -> перевод сцен -> заголовок (крайний случай)."""
     texts = "\n".join("- " + s[:250] for s in scenes)
     prompt = (
         "Дано видео и его сцены. Для каждой сцены придумай ОДНУ строку — короткий "
@@ -81,7 +100,7 @@ def image_prompts(title, scenes):
         "сцене, конкретные предметы и действия, без текста на картинке. "
         "Верни СТРОГО JSON-массив из " + str(len(scenes)) + " строк.\n\n"
         "Тема видео: " + title + "\nСцены:\n" + texts)
-    for attempt in range(3):
+    for attempt in range(2):
         try:
             raw = pollinations_text(prompt)
             m = re.search(r"\[.*\]", raw, re.S)
@@ -91,8 +110,15 @@ def image_prompts(title, scenes):
         except Exception as e:
             print("Планировщик промптов, попытка", attempt + 1, ":", str(e)[:100])
             time.sleep(15)
-    base = title + STYLE
-    return [base + ", " + SHOT_STYLES[i % len(SHOT_STYLES)] for i in range(len(scenes))]
+    print("Планировщик недоступен — промпты из перевода сцен (точно в тему)")
+    prompts = []
+    for i, scene in enumerate(scenes):
+        en = translate_ru_en(scene)
+        if en:
+            prompts.append(en + STYLE + ", " + SHOT_STYLES[i % len(SHOT_STYLES)])
+        else:
+            prompts.append(title + STYLE + ", " + SHOT_STYLES[i % len(SHOT_STYLES)])
+    return prompts
 
 
 def cf_image(prompt, path, seed):
@@ -184,7 +210,7 @@ def draw_caption(img, text, zone):
     pad = int(px * 0.55)
     d.rounded_rectangle(
         [x0 - pad, y - pad, w - x0 + pad, y + total + pad],
-        radius=px // 2, fill=(0, 0, 0, 150))
+        radius=px // 2, fill=(10, 10, 14, 110))
     yy = y
     for line in lines:
         lw = d.textlength(line, font=font)
@@ -263,15 +289,18 @@ def make_voice(ffmpeg, text, preferred, path):
     return "silent"
 
 
-def build_scene(ffmpeg, img, audio, dur, path, size):
+def build_scene(ffmpeg, img, audio, dur, path, size, zoom_in=True):
     w, h = size
-    frames = max(2, int(dur * 30))
+    if zoom_in:
+        zoom = "min(1.0+0.0011*on,1.22)"
+    else:
+        zoom = "max(1.22-0.0011*on,1.0)"
     vf = (
         "[0:v]scale={w}:{h},setsar=1,fps=30,"
-        "zoompan=z='min(1.0+0.0009*on,1.20)':x='iw/2-(iw/zoom/2)'"
+        "zoompan=z='{zoom}':x='iw/2-(iw/zoom/2)'"
         ":y='ih/2-(ih/zoom/2)':d=1:s={w}x{h}:fps=30,"
         "fade=t=in:st=0:d=0.25[v]"
-    ).format(w=w, h=h)
+    ).format(w=w, h=h, zoom=zoom)
     cmd = [ffmpeg, "-y", "-loop", "1", "-t", "%.2f" % dur, "-i", img,
            "-i", audio, "-filter_complex", vf,
            "-map", "[v]", "-map", "1:a",
@@ -340,7 +369,7 @@ def main():
         voice_used = make_voice(ffmpeg, scene, voice_used, audio)
         print("  голос:", voice_used)
         dur = audio_duration(audio) + 0.7
-        build_scene(ffmpeg, frame, audio, dur, part, size)
+        build_scene(ffmpeg, frame, audio, dur, part, size, zoom_in=(i % 2 == 0))
         files.append(part)
 
     concat(ffmpeg, files, out)

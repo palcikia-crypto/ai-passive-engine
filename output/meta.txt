@@ -1,3 +1,0 @@
-date: 2026-12-02
-topic: Telegram-бот как источник дохода: разбор модели подписки
-provider: pollinations
