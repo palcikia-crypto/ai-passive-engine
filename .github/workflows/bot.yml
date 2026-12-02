@@ -32,7 +32,7 @@ jobs:
       - name: Poll and answer (длинный непрерывный поллинг)
         env:
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
-          BOT_POLL_SECONDS: "3300"
+          BOT_POLL_SECONDS: "120"
         run: python bot/bot.py
       - name: Save payments and referrals
         if: always()
