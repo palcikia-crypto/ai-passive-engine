@@ -4,6 +4,10 @@ on:
   schedule:
     - cron: "*/5 * * * *"
   workflow_dispatch:
+  push:
+    paths:
+      - "bot/**"
+      - ".github/workflows/bot.yml"
 
 concurrency:
   group: tg-bot

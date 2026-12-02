@@ -1,240 +1,387 @@
 """
-Генератор премиальных постеров в стиле неон/дарк (Pillow, без внешних API).
+Генератор премиум-постеров v2 (Pillow, без внешних API).
+
+4 раскладки (hero / phone / stat / checklist) x 5 палитр x 10 тем-мотивов —
+каждый пост выглядит по-разному, детерминированно по seed (заголовок + дата).
 
 Использование:
     python studio/make_poster.py --post output/post.md --out output/poster.jpg
-    python studio/make_poster.py --title "Заголовок" --size 1080x1920 --out /tmp/p.jpg
+    python studio/make_poster.py --title "Заголовок" --seed 7 --out /tmp/p.jpg
 """
 
 import argparse
+import datetime
+import hashlib
 import os
+import random
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "video"))
 from make_video import load_font, topic_keywords  # noqa: E402
 
-THEME_STYLE = {
-    "ai": {"accent": (124, 58, 237), "accent2": (37, 99, 235), "label": "ИИ • НЕЙРОСЕТИ", "motif": "neuro"},
-    "automation": {"accent": (37, 99, 235), "accent2": (16, 185, 129), "label": "АВТОМАТИЗАЦИЯ", "motif": "neuro"},
-    "datacenter": {"accent": (37, 99, 235), "accent2": (6, 182, 212), "label": "ОБЛАКО • GPU", "motif": "server"},
-    "coding": {"accent": (16, 185, 129), "accent2": (124, 58, 237), "label": "КОД • РАЗРАБОТКА", "motif": "code"},
-    "money": {"accent": (245, 158, 11), "accent2": (16, 185, 129), "label": "ДЕНЬГИ • ДОХОД", "motif": "coins"},
-    "smartphone": {"accent": (124, 58, 237), "accent2": (236, 72, 153), "label": "TELEGRAM • БОТЫ", "motif": "phone"},
-    "shopping": {"accent": (236, 72, 153), "accent2": (245, 158, 11), "label": "ПРОДАЖИ • ОНЛАЙН", "motif": "coins"},
-    "security": {"accent": (59, 130, 246), "accent2": (16, 185, 129), "label": "БЕЗОПАСНОСТЬ", "motif": "lock"},
-    "video": {"accent": (236, 72, 153), "accent2": (124, 58, 237), "label": "КОНТЕНТ • ВИДЕО", "motif": "play"},
-    "business": {"accent": (124, 58, 237), "accent2": (37, 99, 235), "label": "БИЗНЕС • СТАРТ", "motif": "chart"},
+# палитры (accent, accent2, glow1, glow2) — независимы от темы
+PALETTES = [
+    {"name": "gold",  "a": (245, 158, 11),  "b": (16, 185, 129),  "g1": (245, 158, 11),  "g2": (59, 130, 246)},
+    {"name": "neon",  "a": (139, 92, 246),  "b": (236, 72, 153),  "g1": (124, 58, 237),  "g2": (37, 99, 235)},
+    {"name": "azure", "a": (56, 189, 248),  "b": (129, 140, 248), "g1": (37, 99, 235),   "g2": (14, 165, 233)},
+    {"name": "lime",  "a": (52, 211, 153),  "b": (250, 204, 21),  "g1": (16, 185, 129),  "g2": (124, 58, 237)},
+    {"name": "fire",  "a": (251, 146, 60),  "b": (244, 63, 94),   "g1": (249, 115, 22),  "g2": (168, 85, 247)},
+]
+
+THEME_LABEL = {
+    "ai": "ИИ • НЕЙРОСЕТИ", "automation": "АВТОМАТИЗАЦИЯ", "datacenter": "ОБЛАКО • GPU",
+    "coding": "КОД • РАЗРАБОТКА", "money": "ДЕНЬГИ • ДОХОД", "smartphone": "TELEGRAM • БОТЫ",
+    "shopping": "ПРОДАЖИ • ОНЛАЙН", "security": "БЕЗОПАСНОСТЬ", "video": "КОНТЕНТ • ВИДЕО",
+    "business": "БИЗНЕС • СТАРТ",
 }
+
+THEME_MOTIF = {
+    "ai": "neuro", "automation": "neuro", "datacenter": "server", "coding": "code",
+    "money": "coins", "smartphone": "phone", "shopping": "coins", "security": "lock",
+    "video": "play", "business": "chart",
+}
+
+CTAS = ["Смотри в канале →", "Забери гайд →", "Читай схему →", "Подробности тут →",
+        "Забирай бесплатно →"]
+
+
+def _pick_seed(title, seed=None):
+    if seed is not None:
+        return int(seed)
+    day = datetime.date.today().isoformat()
+    return int(hashlib.md5((title + day).encode("utf-8")).hexdigest()[:8], 16)
 
 
 def _wrap(d, text, font, max_w):
     words, lines, cur = text.split(), [], ""
-    for w in words:
-        t = (cur + " " + w).strip()
+    for word in words:
+        t = (cur + " " + word).strip()
         if d.textlength(t, font=font) <= max_w:
             cur = t
         else:
             if cur:
                 lines.append(cur)
-            cur = w
+            cur = word
     if cur:
         lines.append(cur)
     return lines
 
 
 def _glow(img, cx, cy, r, color, alpha, blur):
-    from PIL import Image, ImageFilter
+    from PIL import Image, ImageDraw, ImageFilter
     lay = Image.new("RGBA", img.size, (0, 0, 0, 0))
-    from PIL import ImageDraw
-    d = ImageDraw.Draw(lay)
-    d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=color + (alpha,))
+    ImageDraw.Draw(lay).ellipse([cx - r, cy - r, cx + r, cy + r], fill=color + (alpha,))
     return Image.alpha_composite(img, lay.filter(ImageFilter.GaussianBlur(blur)))
 
 
 def _vgrad(w, h, top, bot):
     from PIL import Image, ImageDraw
-    img = Image.new("RGB", (w, h), top)
-    d = ImageDraw.Draw(img)
+    base = Image.new("RGB", (w, h), top)
+    d = ImageDraw.Draw(base)
     for y in range(h):
         t = y / h
-        d.line([(0, y), (w, y)], fill=tuple(int(top[i] * (1 - t) + bot[i] * t) for i in range(3)))
-    return img
+        d.line([(0, y), (w, y)],
+               fill=tuple(int(top[i] * (1 - t) + bot[i] * t) for i in range(3)))
+    return base
 
 
 def _coin(d, cx, cy, r):
     d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(212, 160, 35))
-    d.ellipse([cx - r * 0.82, cy - r * 0.82, cx + r * 0.82, cy + r * 0.82],
-              fill=(245, 195, 70))
-    d.ellipse([cx - r * 0.55, cy - r * 0.7, cx + r * 0.1, cy - r * 0.2],
-              fill=(255, 225, 140))
+    d.ellipse([cx - r * 0.82, cy - r * 0.82, cx + r * 0.82, cy + r * 0.82], fill=(245, 195, 70))
+    d.ellipse([cx - r * 0.55, cy - r * 0.7, cx + r * 0.1, cy - r * 0.2], fill=(255, 225, 140))
 
 
-def _phone_mockup(img, x, y, w, h, accent, accent2):
-    from PIL import Image, ImageDraw, ImageFilter
+def _card3d(d, x0, y0, x1, y1, radius, fill=(22, 28, 46), edge=(255, 255, 255, 26)):
+    d.rounded_rectangle([x0 + 10, y0 + 14, x1 + 10, y1 + 14], radius=radius, fill=(0, 0, 0, 130))
+    d.rounded_rectangle([x0, y0, x1, y1], radius=radius, fill=fill, outline=edge, width=2)
+
+
+def _phone_mockup(img, x, y, w, h, a, b, seed=1):
+    from PIL import ImageDraw
     d = ImageDraw.Draw(img)
-    d.rounded_rectangle([x + 14, y + 18, x + w + 14, y + h + 18],
-                        radius=w // 8, fill=(0, 0, 0, 160))
-    d.rounded_rectangle([x, y, x + w, y + h], radius=w // 8,
-                        fill=(13, 16, 26), outline=accent + (255,), width=4)
+    rnd = random.Random(seed)
+    d.rounded_rectangle([x + 16, y + 20, x + w + 16, y + h + 20], radius=w // 8, fill=(0, 0, 0, 170))
+    d.rounded_rectangle([x, y, x + w, y + h], radius=w // 8, fill=(13, 16, 26), outline=a + (255,), width=4)
     sx0, sy0, sx1, sy1 = x + w // 14, y + h // 18, x + w - w // 14, y + h - h // 14
     d.rounded_rectangle([sx0, sy0, sx1, sy1], radius=w // 12, fill=(20, 25, 40))
     d.rounded_rectangle([x + w // 3, y + h // 40, x + 2 * w // 3, y + h // 30],
                         radius=h // 60, fill=(45, 52, 72))
     top = sy0 + h // 14
-    d.text((sx0 + w // 18, top), "СТАТИСТИКА", font=load_font(max(16, w // 24)),
-           fill=(200, 208, 228))
-    chart_x0, chart_y0 = sx0 + w // 18, top + h // 12
-    chart_w, chart_h = (sx1 - sx0) - w // 9, h // 5
-    d.rounded_rectangle([chart_x0, chart_y0, chart_x0 + chart_w, chart_y0 + chart_h],
-                        radius=10, fill=(26, 32, 50))
-    pts, n = [], 7
+    d.text((sx0 + w // 18, top), "СТАТИСТИКА", font=load_font(max(16, w // 24)), fill=(200, 208, 228))
+    ch_x0, ch_y0 = sx0 + w // 18, top + h // 12
+    ch_w, ch_h = (sx1 - sx0) - w // 9, h // 5
+    d.rounded_rectangle([ch_x0, ch_y0, ch_x0 + ch_w, ch_y0 + ch_h], radius=10, fill=(26, 32, 50))
+    n = 7
+    pts = []
     for i in range(n):
-        px = chart_x0 + i * chart_w / (n - 1)
-        py = chart_y0 + chart_h - (0.25 + 0.6 * ((i * 7 + 3) % n) / n) * chart_h
+        px = ch_x0 + i * ch_w / (n - 1)
+        py = ch_y0 + ch_h - (0.25 + 0.6 * rnd.random()) * ch_h
         pts.append((px, py))
-    d.line(pts, fill=accent2 + (255,), width=max(3, w // 110), joint="curve")
+    d.line(pts, fill=b + (255,), width=max(3, w // 110), joint="curve")
     for px, py in pts:
-        d.ellipse([px - w // 160, py - w // 160, px + w // 160, py + w // 160],
-                  fill=(255, 255, 255))
+        d.ellipse([px - w // 160, py - w // 160, px + w // 160, py + w // 160], fill=(255, 255, 255))
     for j, (txt, col) in enumerate([("ДА", (16, 185, 129)), ("НЕТ", (239, 68, 68))]):
         bx0 = sx0 + w // 18 + j * ((sx1 - sx0) // 2 - w // 24)
         bw = (sx1 - sx0) // 2 - w // 18
-        by0 = chart_y0 + chart_h + h // 24
+        by0 = ch_y0 + ch_h + h // 24
         bh = h // 12
         d.rounded_rectangle([bx0, by0, bx0 + bw, by0 + bh], radius=bh // 3, fill=col + (230,))
         f = load_font(max(14, w // 22))
-        d.text((bx0 + bw / 2 - d.textlength(txt, font=f) / 2, by0 + bh / 8),
-               txt, font=f, fill=(255, 255, 255))
-    by1 = by0 + bh + h // 30
+        d.text((bx0 + bw / 2 - d.textlength(txt, font=f) / 2, by0 + bh / 8), txt,
+               font=f, fill=(255, 255, 255))
     f = load_font(max(12, w // 30))
-    d.text((sx0 + w // 18, by1), "+ 27 008 ₽ за неделю", font=f, fill=(52, 211, 153))
+    d.text((sx0 + w // 18, by0 + bh + h // 30), "+ %d ₽ за неделю" % rnd.randint(9, 99) * 1000,
+           font=f, fill=(52, 211, 153))
     return img
 
 
-def _motif(img, theme, st, w, h):
-    from PIL import Image, ImageDraw
-    d = ImageDraw.Draw(img)
-    m = st["motif"]
-    if m == "phone":
-        pw = int(w * 0.52)
-        ph = int(pw * 1.9)
-        _phone_mockup(img, w - pw - int(w * 0.07), int(h * 0.40), pw, ph,
-                      st["accent"], st["accent2"])
-    elif m == "coins":
-        cx, cy = int(w * 0.72), int(h * 0.55)
-        for k, (dx, dy, r) in enumerate([(0, 0, w // 11), (-w // 16, w // 22, w // 14),
-                                         (w // 16, w // 20, w // 14), (0, w // 12, w // 13)]):
-            _coin(d, cx + dx, cy + dy, r)
-        _chart(d, w, h, st, cx=int(w * 0.30), cy=int(h * 0.72), cw=int(w * 0.34), ch=int(h * 0.10))
-    elif m == "server":
-        x0, y0 = int(w * 0.60), int(h * 0.42)
-        bw, bh = int(w * 0.30), int(h * 0.30)
-        for row in range(4):
-            ry = y0 + row * bh // 4
-            d.rounded_rectangle([x0, ry, x0 + bw, ry + bh // 4 - h // 200],
-                                radius=8, fill=(24, 30, 48), outline=st["accent"] + (160,), width=2)
-            for led in range(4):
-                lx = x0 + bw - w // 30 - led * w // 40
-                col = (52, 211, 153) if (led + row) % 3 else (250, 204, 21)
-                d.ellipse([lx, ry + bh // 12, lx + w // 110, ry + bh // 12 + w // 110], fill=col)
-    elif m == "code":
-        x0, y0 = int(w * 0.58), int(h * 0.42)
-        bw, bh = int(w * 0.32), int(h * 0.26)
-        d.rounded_rectangle([x0, y0, x0 + bw, y0 + bh], radius=w // 40,
-                            fill=(17, 22, 36), outline=st["accent"] + (200,), width=3)
-        f = load_font(max(12, w // 42))
-        for i, ln in enumerate(["</>", "def bot():", "  run()"]):
-            d.text((x0 + w // 60, y0 + h // 90 + i * h // 28), ln, font=f,
-                   fill=(52, 211, 153) if i == 0 else (148, 163, 184))
-    elif m == "lock":
-        cx, cy = int(w * 0.74), int(h * 0.56)
-        r = w // 9
-        d.rounded_rectangle([cx - r, cy, cx + r, cy + int(r * 1.5)], radius=r // 4,
-                            fill=(37, 50, 82), outline=st["accent"] + (255,), width=4)
-        d.arc([cx - r // 2, cy - r, cx + r // 2, cy + r // 4], 180, 360,
-              fill=st["accent"] + (255,), width=max(4, w // 130))
-        d.ellipse([cx - r // 5, cy + r // 2, cx + r // 5, cy + r // 2 + r // 3],
-                  fill=st["accent"])
-    elif m == "play":
-        cx, cy, r = int(w * 0.74), int(h * 0.55), w // 8
-        d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=st["accent"] + (235,))
-        d.polygon([(cx - r // 3, cy - r // 2), (cx - r // 3, cy + r // 2),
-                   (cx + r // 2, cy)], fill=(255, 255, 255))
-    elif m == "neuro":
-        import random
-        random.seed(42)
-        cx, cy = int(w * 0.74), int(h * 0.55)
-        nodes = [(cx + int(dx * w * 0.16), cy + int(dy * h * 0.10))
-                 for dx, dy in [(-1, -1), (0, -0.5), (1, -1), (-0.6, 0.6), (0.6, 0.6), (0, 1.2), (1, 0.5), (-1, 0.4)]]
-        for i, (nx, ny) in enumerate(nodes):
-            for mx, my in nodes[i + 1:]:
-                d.line([(nx, ny), (mx, my)], fill=st["accent2"] + (70,), width=2)
-        for nx, ny in nodes:
-            d.ellipse([nx - w // 110, ny - w // 110, nx + w // 110, ny + w // 110],
-                      fill=st["accent"])
-    else:
-        _chart(d, w, h, st, cx=int(w * 0.70), cy=int(h * 0.60), cw=int(w * 0.36), ch=int(h * 0.16))
-    return img
-
-
-def _chart(d, w, h, st, cx, cy, cw, ch):
-    x0, y0 = cx - cw // 2, cy - ch // 2
-    d.rounded_rectangle([x0, y0, x0 + cw, y0 + ch], radius=12, fill=(22, 28, 46, 200))
+def _chart(d, st, cx, cy, cw, ch):
+    _card3d(d, cx - cw // 2, cy - ch // 2, cx + cw // 2, cy + ch // 2, 12)
     n = 6
     bw = cw // (n * 2)
     for i in range(n):
         bh = int(ch * (0.3 + 0.6 * ((i * 5 + 2) % n) / n))
-        bx = x0 + bw + i * (cw // n)
-        col = (16, 185, 129) if i % 3 != 2 else st["accent"]
-        d.rounded_rectangle([bx, y0 + ch - bh, bx + bw, y0 + ch - 6], radius=4, fill=col)
+        bx = cx - cw // 2 + bw + i * (cw // n)
+        col = (16, 185, 129) if i % 3 != 2 else st["a"]
+        d.rounded_rectangle([bx, cy + ch // 2 - bh - 6, bx + bw, cy + ch // 2 - 6], radius=4, fill=col)
 
 
-def make_poster(title, theme, path, size=(1080, 1350), badge=None, cta=None, watermark=""):
+def _motif(img, motif, st, w, h, seed=1):
     from PIL import ImageDraw
-    st = THEME_STYLE.get(theme) or THEME_STYLE["business"]
-    w, h = size
-    img = _vgrad(w, h, (16, 13, 34), (7, 8, 16)).convert("RGBA")
-    img = _glow(img, int(w * 0.85), int(h * 0.30), w // 2, st["accent"], 60, w // 8)
-    img = _glow(img, int(w * 0.12), int(h * 0.72), w // 2, st["accent2"], 42, w // 8)
     d = ImageDraw.Draw(img)
+    a, b = st["a"], st["b"]
+    if motif == "phone":
+        pw = int(w * 0.46)
+        _phone_mockup(img, int(w * 0.52), int(h * 0.38), pw, int(pw * 1.9), a, b, seed)
+    elif motif == "coins":
+        cx, cy = int(w * 0.74), int(h * 0.56)
+        for dx, dy, r in [(0, 0, w // 11), (-w // 16, w // 22, w // 14),
+                          (w // 16, w // 20, w // 14), (0, w // 12, w // 13)]:
+            _coin(d, cx + dx, cy + dy, r)
+        _chart(d, st, int(w * 0.30), int(h * 0.74), int(w * 0.34), int(h * 0.10))
+    elif motif == "server":
+        x0, y0 = int(w * 0.60), int(h * 0.44)
+        bw, bh = int(w * 0.30), int(h * 0.30)
+        for row in range(4):
+            ry = y0 + row * bh // 4
+            d.rounded_rectangle([x0, ry, x0 + bw, ry + bh // 4 - h // 200], radius=8,
+                                fill=(24, 30, 48), outline=a + (160,), width=2)
+            for led in range(4):
+                lx = x0 + bw - w // 30 - led * w // 40
+                col = (52, 211, 153) if (led + row) % 3 else (250, 204, 21)
+                d.ellipse([lx, ry + bh // 12, lx + w // 110, ry + bh // 12 + w // 110], fill=col)
+    elif motif == "code":
+        x0, y0 = int(w * 0.58), int(h * 0.44)
+        bw, bh = int(w * 0.32), int(h * 0.26)
+        _card3d(d, x0, y0, x0 + bw, y0 + bh, w // 40, fill=(17, 22, 36), edge=a + (200,))
+        f = load_font(max(12, w // 42))
+        for i, ln in enumerate(["</>", "def bot():", "  run()"]):
+            d.text((x0 + w // 60, y0 + h // 90 + i * h // 28), ln, font=f,
+                   fill=(52, 211, 153) if i == 0 else (148, 163, 184))
+    elif motif == "lock":
+        cx, cy = int(w * 0.74), int(h * 0.58)
+        r = w // 9
+        d.rounded_rectangle([cx - r, cy, cx + r, cy + int(r * 1.5)], radius=r // 4,
+                            fill=(37, 50, 82), outline=a + (255,), width=4)
+        d.arc([cx - r // 2, cy - r, cx + r // 2, cy + r // 4], 180, 360,
+              fill=a + (255,), width=max(4, w // 130))
+        d.ellipse([cx - r // 5, cy + r // 2, cx + r // 5, cy + r // 2 + r // 3], fill=a)
+    elif motif == "play":
+        cx, cy, r = int(w * 0.74), int(h * 0.58), w // 8
+        d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=a + (235,))
+        d.polygon([(cx - r // 3, cy - r // 2), (cx - r // 3, cy + r // 2),
+                   (cx + r // 2, cy)], fill=(255, 255, 255))
+    elif motif == "neuro":
+        rnd = random.Random(seed)
+        cx, cy = int(w * 0.74), int(h * 0.58)
+        nodes = [(cx + int(dx * w * 0.16), cy + int(dy * h * 0.10))
+                 for dx, dy in [(-1, -1), (0, -0.5), (1, -1), (-0.6, 0.6),
+                                (0.6, 0.6), (0, 1.2), (1, 0.5), (-1, 0.4)]]
+        for i, (nx, ny) in enumerate(nodes):
+            for mx, my in nodes[i + 1:]:
+                d.line([(nx, ny), (mx, my)], fill=b + (70,), width=2)
+        for nx, ny in nodes:
+            d.ellipse([nx - w // 110, ny - w // 110, nx + w // 110, ny + w // 110], fill=a)
+    else:
+        _chart(d, st, int(w * 0.70), int(h * 0.60), int(w * 0.36), int(h * 0.16))
+    return img
 
-    d.rounded_rectangle([w * 0.07, h * 0.055, w * 0.07 + w * 0.52, h * 0.055 + h * 0.045],
-                        radius=h * 0.022, outline=st["accent"] + (255,), width=3,
-                        fill=(st["accent"][0], st["accent"][1], st["accent"][2], 40))
-    f_badge = load_font(int(w * 0.028))
-    label = badge or st["label"]
-    d.text((w * 0.07 + w * 0.025, h * 0.055 + h * 0.008), label, font=f_badge,
-           fill=(240, 244, 255))
 
-    f_head = load_font(int(w * 0.082))
-    lines = _wrap(d, title, f_head, int(w * 0.86))[:4]
-    y = h * 0.14
+def _badge(d, x, y, text, a, w):
+    f = load_font(int(w * 0.028))
+    tw = d.textlength(text, font=f)
+    pad = w * 0.025
+    d.rounded_rectangle([x, y, x + tw + pad * 2, y + w * 0.055], radius=w * 0.027,
+                        fill=(a[0], a[1], a[2], 46), outline=a + (255,), width=3)
+    d.text((x + pad, y + w * 0.010), text, font=f, fill=(240, 244, 255))
+    return y + w * 0.055
+
+
+def _headline(d, title, x, y, max_w, w, max_lines=4, base=0.085):
+    size = int(w * base)
+    while size > int(w * 0.05):
+        f = load_font(size)
+        lines = _wrap(d, title, f, max_w)
+        if len(lines) <= max_lines:
+            break
+        size = int(size * 0.92)
+    f = load_font(size)
+    lines = _wrap(d, title, f, max_w)[:max_lines]
+    step = f.getbbox("Агj")[3] + w * 0.016
     for line in lines:
-        d.text((w * 0.07 + 4, y + 4), line, font=f_head, fill=(0, 0, 0, 180))
-        d.text((w * 0.07, y), line, font=f_head, fill=(255, 255, 255))
-        y += f_head.getbbox("Агj")[3] + w * 0.018
+        d.text((x + 4, y + 5), line, font=f, fill=(0, 0, 0, 190))
+        d.text((x, y), line, font=f, fill=(255, 255, 255))
+        y += step
+    return y, step
 
-    d.line([(w * 0.07, y + h * 0.012), (w * 0.20, y + h * 0.012)],
-           fill=st["accent"] + (255,), width=max(4, w // 180))
 
-    img = _motif(img, theme, st, w, h)
+def _cta_pill(d, x, y, text, a, w, h):
+    f = load_font(int(w * 0.036))
+    cw = int(d.textlength(text, font=f)) + w * 0.09
+    d.rounded_rectangle([x, y, x + cw, y + h * 0.052], radius=h * 0.026, fill=a + (240,))
+    d.text((x + w * 0.045, y + h * 0.011), text, font=f, fill=(255, 255, 255))
+
+
+def _watermark(d, text, w, h):
+    if not text:
+        return
+    f = load_font(int(w * 0.026))
+    tw = d.textlength(text, font=f)
+    d.text((w - tw - w * 0.05, h - h * 0.048), text, font=f, fill=(170, 180, 210))
+
+
+# ---------- раскладки ----------
+
+def _layout_hero(img, title, st, w, h, badge, cta, wm, seed):
+    from PIL import ImageDraw
+    img = _motif(img, st["motif"], st, w, h, seed)
     d = ImageDraw.Draw(img)
-
+    m = int(w * 0.07)
+    y = _badge(d, m, int(h * 0.05), badge or st["label"], st["a"], w) + h * 0.055
+    y, _ = _headline(d, title, m, y, int(w * 0.86), w)
+    d.line([(m, y + h * 0.012), (m + w * 0.13, y + h * 0.012)],
+           fill=st["a"] + (255,), width=max(4, w // 180))
     if cta:
-        f_cta = load_font(int(w * 0.036))
-        cw = int(d.textlength(cta, font=f_cta)) + w * 0.09
-        cy0 = h - h * 0.105
-        d.rounded_rectangle([w * 0.07, cy0, w * 0.07 + cw, cy0 + h * 0.055],
-                            radius=h * 0.027, fill=(st["accent"][0], st["accent"][1],
-                                                    st["accent"][2], 235))
-        d.text((w * 0.07 + w * 0.045, cy0 + h * 0.012), cta, font=f_cta, fill=(255, 255, 255))
-    if watermark:
-        f_wm = load_font(int(w * 0.026))
-        tw = d.textlength(watermark, font=f_wm)
-        d.text((w - tw - w * 0.05, h - h * 0.052), watermark, font=f_wm,
-               fill=(160, 170, 200))
+        _cta_pill(d, m, h - h * 0.105, cta, st["a"], w, h)
+    _watermark(d, wm, w, h)
+    return img
+
+
+def _layout_phone(img, title, st, w, h, badge, cta, wm, seed):
+    from PIL import ImageDraw
+    d = ImageDraw.Draw(img)
+    m = int(w * 0.07)
+    y = _badge(d, m, int(h * 0.05), badge or st["label"], st["a"], w) + h * 0.055
+    y, _ = _headline(d, title, m, y, int(w * 0.52), w, max_lines=5, base=0.075)
+    d.line([(m, y + h * 0.012), (m + w * 0.13, y + h * 0.012)],
+           fill=st["a"] + (255,), width=max(4, w // 180))
+    pw = int(w * 0.47)
+    _phone_mockup(img, w - pw - m, int(h * 0.34), pw, int(pw * 1.85), st["a"], st["b"], seed)
+    if cta:
+        _cta_pill(d, m, h - h * 0.105, cta, st["b"], w, h)
+    _watermark(d, wm, w, h)
+    return img
+
+
+def _layout_stat(img, title, st, w, h, badge, cta, wm, seed):
+    from PIL import ImageDraw
+    rnd = random.Random(seed)
+    d = ImageDraw.Draw(img)
+    m = int(w * 0.07)
+    y = _badge(d, m, int(h * 0.045), badge or st["label"], st["a"], w) + h * 0.05
+    y, _ = _headline(d, title, m, y, int(w * 0.86), w, max_lines=3, base=0.072)
+    stats = ["+27 008 ₽", "×2 за месяц", "0 ₽ вложений", "+1 340 подписчиков",
+             "30 минут в день", "×3 доход"]
+    big = stats[rnd.randrange(len(stats))]
+    f = load_font(int(w * 0.14))
+    bw = d.textlength(big, font=f) + w * 0.10
+    bx0, by0 = m, y + h * 0.035
+    d.rounded_rectangle([bx0 + 10, by0 + 16, bx0 + bw + 10, by0 + h * 0.20 + 16],
+                        radius=w // 30, fill=(0, 0, 0, 150))
+    d.rounded_rectangle([bx0, by0, bx0 + bw, by0 + h * 0.20], radius=w // 30,
+                        fill=(18, 22, 38), outline=st["a"] + (255,), width=4)
+    d.text((bx0 + w * 0.05, by0 + h * 0.038), big, font=f,
+           fill=tuple(min(255, int(c * 1.15)) for c in st["a"]))
+    d.text((bx0 + w * 0.05, by0 + h * 0.155), "за первые 30 дней",
+           font=load_font(int(w * 0.032)), fill=(170, 180, 210))
+    y = by0 + h * 0.235
+    f = load_font(int(w * 0.034))
+    for ln in ["✓ Без вложений и подписок", "✓ Работает на автомате 24/7",
+               "✓ Первый результат — за день"]:
+        d.rounded_rectangle([m, y + w * 0.004, m + w * 0.75, y + w * 0.058],
+                            radius=w * 0.027, fill=(20, 26, 44, 190))
+        d.text((m + w * 0.025, y + w * 0.012), ln, font=f, fill=(226, 232, 250))
+        y += w * 0.070
+    if cta:
+        _cta_pill(d, m, h - h * 0.10, cta, st["a"], w, h)
+    _watermark(d, wm, w, h)
+    return img
+
+
+def _layout_checklist(img, title, st, w, h, badge, cta, wm, seed):
+    from PIL import ImageDraw
+    d = ImageDraw.Draw(img)
+    m = int(w * 0.07)
+    y = _badge(d, m, int(h * 0.05), badge or st["label"], st["a"], w) + h * 0.055
+    y, _ = _headline(d, title, m, y, int(w * 0.86), w, max_lines=4, base=0.080)
+    d.line([(m, y + h * 0.012), (m + w * 0.13, y + h * 0.012)],
+           fill=st["a"] + (255,), width=max(4, w // 180))
+    y += h * 0.045
+    items = ["Шаг 1 — выбери схему и тему", "Шаг 2 — запусти автоматизацию",
+             "Шаг 3 — получай выплаты", "Шаг 4 — масштабируй"]
+    f = load_font(int(w * 0.037))
+    for i, ln in enumerate(items):
+        cy = y + w * 0.028
+        d.ellipse([m, cy - w * 0.024, m + w * 0.048, cy + w * 0.024], fill=st["a"] + (255,))
+        d.text((m + w * 0.014, cy - w * 0.019), str(i + 1), font=load_font(int(w * 0.030)),
+               fill=(10, 12, 22))
+        d.text((m + w * 0.07, cy - w * 0.021), ln, font=f, fill=(226, 232, 250))
+        y += w * 0.075
+    cy = y + w * 0.01
+    _card3d(d, m, cy, m + w * 0.80, cy + w * 0.115, w // 40,
+            fill=(18, 22, 38), edge=st["b"] + (230,))
+    d.text((m + w * 0.03, cy + w * 0.018), "Пошаговый гайд — в канале, бесплатно",
+           font=load_font(int(w * 0.032)), fill=st["b"])
+    if cta:
+        _cta_pill(d, m, h - h * 0.10, cta, st["a"], w, h)
+    _watermark(d, wm, w, h)
+    return img
+
+
+LAYOUTS = [_layout_hero, _layout_phone, _layout_stat, _layout_checklist]
+LAYOUT_NAMES = ["hero", "phone", "stat", "checklist"]
+
+
+def make_poster(title, theme, path, size=(1080, 1350), badge=None, cta=None,
+                watermark="", seed=None, layout=None):
+    w, h = size
+    s = _pick_seed(title, seed)
+    rnd = random.Random(s)
+    pal = dict(PALETTES[rnd.randrange(len(PALETTES))])
+    st = {"a": pal["a"], "b": pal["b"], "g1": pal["g1"], "g2": pal["g2"]}
+    st["label"] = THEME_LABEL.get(theme, "БИЗНЕС • СТАРТ")
+    st["motif"] = THEME_MOTIF.get(theme, "chart")
+    if layout is None:
+        li = rnd.randrange(len(LAYOUTS))
+    else:
+        li = LAYOUT_NAMES.index(layout) if layout in LAYOUT_NAMES else 0
+    motif = st["motif"]
+    if li == 1:
+        st["motif"] = "phone"
+
+    top = (13 + rnd.randrange(6), 12 + rnd.randrange(6), 26 + rnd.randrange(10))
+    img = _vgrad(w, h, top, (6, 7, 14)).convert("RGBA")
+    img = _glow(img, int(w * (0.78 + rnd.random() * 0.15)), int(h * (0.25 + rnd.random() * 0.15)),
+                w // 2, st["g1"], 58, w // 8)
+    img = _glow(img, int(w * (0.08 + rnd.random() * 0.1)), int(h * (0.70 + rnd.random() * 0.12)),
+                w // 2, st["g2"], 40, w // 8)
+    rnd_shots = [(rnd.randrange(w), rnd.randrange(h), w // 6, st["b"], 20) for _ in range(2)]
+    for sx, sy, sr, sc, sa in rnd_shots:
+        img = _glow(img, sx, sy, sr, sc, sa, w // 12)
+
+    img = LAYOUTS[li](img, title, st, w, h, badge, cta, watermark, s)
     img.convert("RGB").save(path, "JPEG", quality=92)
-    return path
+    return path, LAYOUT_NAMES[li], pal["name"]
 
 
 def main():
@@ -243,8 +390,10 @@ def main():
     ap.add_argument("--title", default="")
     ap.add_argument("--out", required=True)
     ap.add_argument("--size", default="1080x1350")
-    ap.add_argument("--cta", default="Смотри в канале →")
+    ap.add_argument("--cta", default="")
     ap.add_argument("--watermark", default="")
+    ap.add_argument("--seed", type=int, default=None)
+    ap.add_argument("--layout", default=None, choices=LAYOUT_NAMES)
     args = ap.parse_args()
 
     title = args.title
@@ -255,9 +404,13 @@ def main():
         sys.exit("Нет заголовка: передай --title или --post")
     size = tuple(int(x) for x in args.size.split("x"))
     theme = topic_keywords(title)
-    p = make_poster(title, theme, args.out, size=size,
-                    cta=args.cta or None, watermark=args.watermark or None)
-    print("OK:", p, "(%s, тема: %s)" % (args.size, theme))
+    rnd = random.Random(_pick_seed(title, args.seed))
+    cta = args.cta or rnd.choice(CTAS)
+    p, layout, pal = make_poster(title, theme, args.out, size=size,
+                                 cta=cta, watermark=args.watermark or "",
+                                 seed=args.seed, layout=args.layout)
+    print("OK: %s (%s, тема: %s, раскладка: %s, палитра: %s)"
+          % (p, args.size, theme, layout, pal))
 
 
 if __name__ == "__main__":

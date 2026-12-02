@@ -701,18 +701,23 @@ def make_voice(ffmpeg, text, preferred, path):
     return "silent"
 
 
-def build_scene(ffmpeg, img, audio, dur, path, size, zoom_in=True):
+def build_scene(ffmpeg, img, audio, dur, path, size, motion="in"):
     w, h = size
-    if zoom_in:
-        zoom = "min(1.0+0.0011*on,1.22)"
-    else:
+    if motion == "out":
         zoom = "max(1.22-0.0011*on,1.0)"
+    else:
+        zoom = "min(1.0+0.0011*on,1.22)"
+    pans = {
+        "pan_left": "iw/2-(iw/zoom/2)-on*0.35",
+        "pan_right": "iw/2-(iw/zoom/2)+on*0.35",
+    }
+    x_expr = pans.get(motion, "iw/2-(iw/zoom/2)")
     vf = (
         "[0:v]scale={w}:{h},setsar=1,fps=30,"
-        "zoompan=z='{zoom}':x='iw/2-(iw/zoom/2)'"
+        "zoompan=z='{zoom}':x='{x_expr}'"
         ":y='ih/2-(ih/zoom/2)':d=1:s={w}x{h}:fps=30,"
         "fade=t=in:st=0:d=0.25[v]"
-    ).format(w=w, h=h, zoom=zoom)
+    ).format(w=w, h=h, zoom=zoom, x_expr=x_expr)
     cmd = [ffmpeg, "-y", "-loop", "1", "-t", "%.2f" % dur, "-i", img,
            "-i", audio, "-filter_complex", vf,
            "-map", "[v]", "-map", "1:a",
@@ -814,7 +819,8 @@ def main():
         voice_used = make_voice(ffmpeg, scene, voice_used, audio)
         print("  голос:", voice_used)
         dur = audio_duration(audio) + 0.7
-        build_scene(ffmpeg, frame, audio, dur, part, size, zoom_in=(i % 2 == 0))
+        build_scene(ffmpeg, frame, audio, dur, part, size,
+                    motion=("in", "out", "pan_right", "pan_left")[i % 4])
         files.append(part)
 
     cta = cfg.get("cta")
@@ -829,7 +835,7 @@ def main():
         subprocess.run([ffmpeg, "-y", "-f", "lavfi",
                         "-i", "anullsrc=r=44100:cl=mono", "-t", "2.5",
                         "-q:a", "9", audio], capture_output=True)
-        build_scene(ffmpeg, frame, audio, 2.5, part, size, zoom_in=True)
+        build_scene(ffmpeg, frame, audio, 2.5, part, size, motion="out")
         files.append(part)
 
     for q in used_queue:

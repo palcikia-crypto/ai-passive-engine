@@ -2,7 +2,7 @@ name: Daily content pipeline
 
 on:
   schedule:
-    - cron: "0 9 * * *"   # каждый день в 09:00 UTC
+    - cron: "0 6,15 * * *"   # два раза в день: 06:00 и 15:00 UTC
   workflow_dispatch:       # ручной запуск из вкладки Actions
   push:
     paths:
