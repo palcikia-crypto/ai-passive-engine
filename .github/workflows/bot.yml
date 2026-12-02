@@ -40,3 +40,5 @@ jobs:
           git commit -m "bot: подписчики и рефералы" -q
           git pull --rebase origin main -q || true
           git push origin main -q
+
+# v3 branding + guides
