@@ -11,7 +11,7 @@ on:
 
 concurrency:
   group: tg-bot
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: write
@@ -19,12 +19,13 @@ permissions:
 jobs:
   poll:
     runs-on: ubuntu-latest
-    timeout-minutes: 4
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+          cache: pip
       - name: Deps
         run: pip install pyyaml pillow
       - name: Poll and answer
@@ -41,4 +42,4 @@ jobs:
           git pull --rebase origin main -q || true
           git push origin main -q
 
-# v3 branding + guides
+# v4: cancel-in-progress=false (раны не убивают поллинг), брендинг 1 раз в день

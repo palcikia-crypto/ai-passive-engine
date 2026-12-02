@@ -178,6 +178,56 @@ def deploy_text():
     )
 
 
+def send_menu(chat_id, send, partner=None):
+    partner = partner or {}
+    bot_user = partner.get("bot_username") or "placeholder_bot"
+    price = partner.get("sub_price") or "149 \u20bd/\u043c\u0435\u0441"
+    share = partner.get("partner_share") or "30%"
+    channel = partner.get("channel_url") or "https://t.me/placeholder_link"
+    body = (
+        "\U0001F916 <b>PROFIT ENGINE</b> \u2014 \u043a\u0430\u043d\u0430\u043b, \u043a\u043e\u0442\u043e\u0440\u044b\u0439 \u0440\u0430\u0431\u043e\u0442\u0430\u0435\u0442 \u0441\u0430\u043c.\n\n"
+        "\u041a\u0430\u0436\u0434\u044b\u0439 \u0434\u0435\u043d\u044c \u0441\u0430\u043c: \u043f\u043e\u0441\u0442 \u0441 \u043f\u0440\u0435\u043c\u0438\u0443\u043c-\u043e\u0444\u043e\u0440\u043c\u043b\u0435\u043d\u0438\u0435\u043c "
+        "+ \u0432\u0435\u0440\u0442\u0438\u043a\u0430\u043b\u044c\u043d\u043e\u0435 \u0432\u0438\u0434\u0435\u043e \u0441 \u0440\u0443\u0441\u0441\u043a\u043e\u0439 \u043e\u0437\u0432\u0443\u0447\u043a\u043e\u0439.\n\n"
+        "\u2022 \U0001F4B0 \u0421\u0445\u0435\u043c\u0430 \u0434\u043d\u044f \u2014 \u043a\u0430\u043a \u0437\u0430\u0440\u0430\u0431\u043e\u0442\u0430\u0442\u044c \u0441\u0435\u0433\u043e\u0434\u043d\u044f\n"
+        "\u2022 \U0001F381 \u0411\u0435\u0441\u043f\u043b\u0430\u0442\u043d\u044b\u0439 \u0433\u0430\u0439\u0434 \u2014 \u0431\u0435\u0437 \u043f\u043e\u0434\u043f\u0438\u0441\u043a\u0438\n"
+        "\u2022 \U0001F451 \u041f\u043e\u0434\u043f\u0438\u0441\u043a\u0430 " + price + " \u0438 \u043f\u0430\u0440\u0442\u043d\u0451\u0440\u043a\u0430 " + share + "\n\n"
+        "\u0412\u044b\u0431\u0435\u0440\u0438 \u043a\u043d\u043e\u043f\u043a\u0443 \u043d\u0438\u0436\u0435 \u2193"
+    )
+    main_kb = kb([
+        [{"text": "\U0001F680 \u0417\u0430\u043f\u0443\u0441\u0442\u0438\u0442\u044c \u0441\u0432\u043e\u0439 \u043a\u0430\u043d\u0430\u043b", "callback": "deploy"}],
+        [{"text": "\U0001F4B0 \u0421\u0445\u0435\u043c\u0430 \u0434\u043d\u044f", "callback": "scheme"},
+         {"text": "\U0001F381 \u0411\u0435\u0441\u043f\u043b\u0430\u0442\u043d\u044b\u0439 \u0433\u0430\u0439\u0434", "callback": "guide"}],
+        [{"text": "\U0001F451 \u041f\u043e\u0434\u043f\u0438\u0441\u043a\u0430 \u2014 " + price, "callback": "subscribe"},
+         {"text": "\U0001F91D \u041f\u0430\u0440\u0442\u043d\u0451\u0440\u043a\u0430", "callback": "partner"}],
+        [{"text": "\U0001F4E2 \u041d\u0430\u0448 \u043a\u0430\u043d\u0430\u043b", "url": channel}],
+        [{"text": "\u2b50 \u0415\u0449\u0451 \u0432\u043e\u0437\u043c\u043e\u0436\u043d\u043e\u0441\u0442\u0438", "callback": "more"}],
+    ])
+    send(chat_id, body, main_kb)
+
+
+def send_more(chat_id, send, partner=None):
+    partner = partner or {}
+    bot_user = partner.get("bot_username") or "placeholder_bot"
+    body = (
+        "\u2b50 <b>\u0415\u0449\u0451 \u0432\u043e\u0437\u043c\u043e\u0436\u043d\u043e\u0441\u0442\u0438</b>\n\n"
+        "\U0001F9E0 \u0418\u0418 \u043f\u0440\u0438\u0434\u0443\u043c\u0430\u0435\u0442 \u043a\u043e\u043d\u0446\u0435\u043f\u0446\u0438\u044e \u0438 \u043b\u043e\u0433\u043e\u0442\u0438\u043f \u043a\u0430\u043d\u0430\u043b\u0430\n"
+        "\U0001F510 \u041f\u043e\u0434\u043a\u043b\u044e\u0447\u0438\u0442 \u0442\u0432\u043e\u0439 \u0431\u043e\u0442 \u0438 \u043a\u0430\u043d\u0430\u043b\n"
+        "\U0001F680 \u041a\u0432\u0438\u0437 \u0441\u043e\u0431\u0435\u0440\u0451\u0442 \u043b\u0438\u0447\u043d\u044b\u0439 \u043f\u043b\u0430\u043d \u0441\u0442\u0430\u0440\u0442\u0430\n"
+        "\U0001F4E3 \u0413\u043e\u0442\u043e\u0432\u043e\u0435 \u043f\u0440\u043e\u043c\u043e \u0434\u043b\u044f \u0444\u043e\u0440\u0443\u043c\u043e\u0432"
+    )
+    more_kb = kb([
+        [{"text": "\U0001F9E0 \u0418\u0418-\u0438\u0434\u0435\u0438 \u043a\u0430\u043d\u0430\u043b\u0430", "callback": "idea"},
+         {"text": "\U0001F510 \u0421\u0432\u043e\u0439 \u0431\u043e\u0442 + \u043a\u0430\u043d\u0430\u043b", "callback": "connect"}],
+        [{"text": "\U0001F680 \u041a\u0432\u0438\u0437: \u043c\u043e\u0439 \u043f\u043b\u0430\u043d", "callback": "quiz"},
+         {"text": "\U0001F4E3 \u041f\u0440\u043e\u043c\u043e \u0434\u043b\u044f \u0444\u043e\u0440\u0443\u043c\u043e\u0432", "callback": "promo"}],
+        [{"text": "\U0001F4E4 \u041f\u043e\u0434\u0435\u043b\u0438\u0442\u044c\u0441\u044f \u0431\u043e\u0442\u043e\u043c",
+          "url": "https://t.me/share/url?url=https://t.me/" + bot_user
+                 + "&text=PROFIT ENGINE: \u043a\u0430\u043d\u0430\u043b \u043d\u0430 \u0430\u0432\u0442\u043e\u043f\u0438\u043b\u043e\u0442\u0435"}],
+        [{"text": "\u2b05\ufe0f \u0412 \u043c\u0435\u043d\u044e", "callback": "menu"}],
+    ])
+    send(chat_id, body, more_kb)
+
+
 def handle_update(update, token, send):
     partner, buttons, _wm = load_cfg()
     bot_user = partner.get("bot_username") or "placeholder_bot"
@@ -299,6 +349,14 @@ def handle_update(update, token, send):
         send(chat_id, ideas.CONNECT_HELP)
         return
 
+    if data == "more":
+        send_more(chat_id, send, partner)
+        return
+
+    if data == "menu":
+        send_menu(chat_id, send, partner)
+        return
+
     if text.startswith("/mybot"):
         inst = load_json("instances.json", {}).get(str(chat_id))
         if inst:
@@ -379,33 +437,7 @@ def handle_update(update, token, send):
                                        "from": frm}}, token, send)
             return
 
-    body = (
-        "🤖 <b>Контент-машина</b> — канал, который работает сам.\n\n"
-        "Каждый день: новый пост и вертикальное видео с русской озвучкой, "
-        "премиум-дизайном и кнопками — всё генерируется автоматически.\n\n"
-        "Внутри:\n"
-        "• ⚡ ИИ, автоматизация, пассивный доход\n"
-        "• 💰 Схема дня: как заработать уже сегодня\n"
-        "• 🎬 Shorts с голосом, субтитрами и постер-интро\n"
-        "• 💰 Монетизация: подписка " + price + " + партнёрка " + share + "\n\n"
-        "Хочешь такую же для своего канала? Жми 🛠"
-    )
-    send(chat_id, body,
-         kb([
-             [{"text": "📢 Открыть канал", "url": channel}],
-             [{"text": "⭐ Подписка — " + price, "callback": "subscribe"},
-              {"text": "🤝 Партнёрка", "callback": "partner"}],
-             [{"text": ideas.GUIDE_LABEL, "callback": "guide"},
-              {"text": ideas.QUIZ_LABEL, "callback": "quiz"}],
-             [{"text": ideas.PROMO_LABEL, "callback": "promo"}],
-             [{"text": "💰 Схема дня — заработок", "callback": "scheme"}],
-             [{"text": "🛠 Хочу себе такое", "callback": "deploy"}],
-             [{"text": ideas.IDEA_LABEL, "callback": "idea"},
-              {"text": ideas.CONNECT_LABEL, "callback": "connect"}],
-             [{"text": "📣 Поделиться ботом",
-               "url": "https://t.me/share/url?url=https://t.me/" + bot_user
-                      + "&text=Контент-машина: канал на автопилоте"}]],
-         ))
+    send_menu(chat_id, send, partner)
 
 
 def main():
@@ -422,13 +454,17 @@ def main():
         api(token, "sendMessage", **params)
         print("-> отправлено", chat_id)
 
-    for m, params in (("setMyName", {"name": BRAND_BOT_NAME}),
-                      ("setMyDescription", {"description": BRAND_BOT_DESC}),
-                      ("setMyCommands", {"commands": BRAND_COMMANDS})):
-        try:
-            api(token, m, **params)
-        except Exception as e:
-            print("branding:", m, str(e)[:80])
+    stamp = load_json("brand_stamp.json", {})
+    today = time.strftime("%Y-%m-%d")
+    if stamp.get("date") != today:
+        for m, params in (("setMyName", {"name": BRAND_BOT_NAME}),
+                          ("setMyDescription", {"description": BRAND_BOT_DESC}),
+                          ("setMyCommands", {"commands": BRAND_COMMANDS})):
+            try:
+                api(token, m, **params)
+            except Exception as e:
+                print("branding:", m, str(e)[:80])
+        save_json("brand_stamp.json", {"date": today})
 
     me = api(token, "getMe")
     print("Бот:", me.get("result", {}).get("username"))

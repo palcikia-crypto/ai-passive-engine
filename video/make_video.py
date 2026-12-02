@@ -514,3 +514,5 @@ if __name__ == "__main__":
 # v5: scene-generator backgrounds + tts_clean
 
 # v5
+
+# v6: 3D-фоны через make_scene (emoji3d)

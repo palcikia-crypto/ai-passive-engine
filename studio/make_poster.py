@@ -295,7 +295,10 @@ def _watermark(d, text, w, h):
 
 def _layout_hero(img, title, st, w, h, badge, cta, wm, seed):
     from PIL import ImageDraw
-    img = _motif(img, st["motif"], st, w, h, seed)
+    import make_scene
+    img = make_scene.emoji_art(img, st.get("theme", "business"), seed,
+                               box=(int(w * 0.42), int(h * 0.30), w, int(h * 0.94)),
+                               hero_scale=0.42)
     d = ImageDraw.Draw(img)
     m = int(w * 0.07)
     y = _badge(d, m, int(h * 0.05), badge or st["label"], st["a"], w) + h * 0.055
@@ -393,6 +396,11 @@ LAYOUTS = [_layout_hero, _layout_phone, _layout_stat, _layout_checklist]
 LAYOUT_NAMES = ["hero", "phone", "stat", "checklist"]
 
 
+def _theme_names():
+    import make_scene
+    return set(make_scene.THEME_SETS.keys())
+
+
 def make_poster(title, theme, path, size=(1080, 1350), badge=None, cta=None,
                 watermark="", seed=None, layout=None):
     w, h = size
@@ -401,14 +409,12 @@ def make_poster(title, theme, path, size=(1080, 1350), badge=None, cta=None,
     pal = dict(PALETTES[rnd.randrange(len(PALETTES))])
     st = {"a": pal["a"], "b": pal["b"], "g1": pal["g1"], "g2": pal["g2"]}
     st["label"] = THEME_LABEL.get(theme, "БИЗНЕС • СТАРТ")
-    st["motif"] = THEME_MOTIF.get(theme, "chart")
-    if rnd.random() < 0.45:
-        st["motif"] = rnd.choice(EXTRA_MOTIFS)
+    st["theme"] = theme if theme in _theme_names() else "business"
     if layout is None:
         li = rnd.randrange(len(LAYOUTS))
     else:
         li = LAYOUT_NAMES.index(layout) if layout in LAYOUT_NAMES else 0
-    motif = st["motif"]
+    motif = st["theme"]
     if li == 1:
         st["motif"] = "phone"
 
