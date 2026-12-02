@@ -144,6 +144,24 @@ def main():
     if footer and footer not in text:
         text = text.rstrip() + "\n\n" + footer
 
+    partner = (cfg.get("config") or {}).get("partner") or {}
+    bot_user = partner.get("bot_username") or ""
+    channel = partner.get("channel_url") or ""
+    endings = [
+        "─" * 12 + "\n🔥 Схема дня и бесплатный гайд — в боте: @" + bot_user
+        + "\n💰 Партнёрка 30% — заработок на своей машине\n➡️ " + channel,
+        "─" * 12 + "\n✨ Забери бесплатный гайд «Контент-машина за вечер» — команда /guides в боте @"
+        + bot_user + "\n🚀 Подпишись: " + channel,
+        "─" * 12 + "\n💰 5 схем заработка без вложений — открой в боте @"
+        + bot_user + "\n🎁 Гайд в подарок за подписку → " + channel,
+        "─" * 12 + "\n⚡ Этот пост создан контент-машиной автоматически\n🤖 Хочешь такую же? Жми /start в @"
+        + bot_user + "\n💰 Схема дня — бесплатно в боте",
+    ]
+    if bot_user and channel:
+        import random as _r
+        _r.seed(today)
+        text = text.rstrip() + "\n\n" + _r.choice(endings)
+
     os.makedirs(OUT_DIR, exist_ok=True)
     post = "# " + topic + "\n\n" + text + "\n"
     with open(os.path.join(OUT_DIR, "post.md"), "w", encoding="utf-8") as f:

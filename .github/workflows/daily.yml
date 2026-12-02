@@ -43,6 +43,12 @@ jobs:
           TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
         run: python publish/telegram_photo.py || python publish/telegram.py
 
+      - name: Branding канала (название, описание, аватар)
+        env:
+          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+        run: python publish/branding.py
+
       - name: Commit state and archive
         run: |
           git config user.name "content-bot"

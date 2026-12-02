@@ -26,6 +26,9 @@ PALETTES = [
     {"name": "azure", "a": (56, 189, 248),  "b": (129, 140, 248), "g1": (37, 99, 235),   "g2": (14, 165, 233)},
     {"name": "lime",  "a": (52, 211, 153),  "b": (250, 204, 21),  "g1": (16, 185, 129),  "g2": (124, 58, 237)},
     {"name": "fire",  "a": (251, 146, 60),  "b": (244, 63, 94),   "g1": (249, 115, 22),  "g2": (168, 85, 247)},
+    {"name": "cyber", "a": (34, 211, 238),  "b": (217, 70, 239),  "g1": (6, 182, 212),   "g2": (147, 51, 234)},
+    {"name": "royal", "a": (99, 102, 241),  "b": (245, 158, 11),  "g1": (79, 70, 229),   "g2": (219, 39, 119)},
+    {"name": "mint",  "a": (45, 212, 191),  "b": (96, 165, 250),  "g1": (20, 184, 166),  "g2": (37, 99, 235)},
 ]
 
 THEME_LABEL = {
@@ -40,6 +43,7 @@ THEME_MOTIF = {
     "money": "coins", "smartphone": "phone", "shopping": "coins", "security": "lock",
     "video": "play", "business": "chart",
 }
+EXTRA_MOTIFS = ["rocket", "trophy", "coins", "chart"]
 
 CTAS = ["Смотри в канале →", "Забери гайд →", "Читай схему →", "Подробности тут →",
         "Забирай бесплатно →"]
@@ -135,6 +139,35 @@ def _phone_mockup(img, x, y, w, h, a, b, seed=1):
     return img
 
 
+def _rocket(d, st, cx, cy, s):
+    a, b = st["a"], st["b"]
+    d.polygon([(cx, cy - s), (cx + s * 0.42, cy), (cx + s * 0.30, cy + s * 0.75),
+               (cx - s * 0.30, cy + s * 0.75), (cx - s * 0.42, cy)], fill=(226, 232, 250))
+    d.polygon([(cx - s * 0.42, cy), (cx - s * 0.85, cy + s * 0.55), (cx - s * 0.30, cy + s * 0.55)],
+              fill=a + (255,))
+    d.polygon([(cx + s * 0.42, cy), (cx + s * 0.85, cy + s * 0.55), (cx + s * 0.30, cy + s * 0.55)],
+              fill=a + (255,))
+    d.ellipse([cx - s * 0.16, cy - s * 0.45, cx + s * 0.16, cy - s * 0.13], fill=b + (255,))
+    flame = [(cx - s * 0.22, cy + s * 0.78), (cx + s * 0.22, cy + s * 0.78),
+             (cx, cy + s * 1.30 + s * 0.1 * ((int(cx) % 3)))]
+    d.polygon(flame, fill=(250, 204, 21))
+
+
+def _trophy(d, st, cx, cy, s):
+    a = st["a"]
+    d.rounded_rectangle([cx - s * 0.55, cy - s * 0.75, cx + s * 0.55, cy + s * 0.35],
+                        radius=s // 8, fill=(250, 204, 21))
+    d.rounded_rectangle([cx - s * 0.42, cy - s * 0.62, cx + s * 0.42, cy + s * 0.22],
+                        radius=s // 10, fill=(253, 224, 71))
+    d.arc([cx - s * 1.05, cy - s * 0.55, cx - s * 0.45, cy + s * 0.05], 270, 90,
+          fill=(250, 204, 21), width=max(4, int(s * 0.09)))
+    d.arc([cx + s * 0.45, cy - s * 0.55, cx + s * 1.05, cy + s * 0.05], 90, 270,
+          fill=(250, 204, 21), width=max(4, int(s * 0.09)))
+    d.rectangle([cx - s * 0.08, cy + s * 0.35, cx + s * 0.08, cy + s * 0.62], fill=(250, 204, 21))
+    d.rounded_rectangle([cx - s * 0.38, cy + s * 0.62, cx + s * 0.38, cy + s * 0.78],
+                        radius=s // 14, fill=(202, 138, 4))
+
+
 def _chart(d, st, cx, cy, cw, ch):
     _card3d(d, cx - cw // 2, cy - ch // 2, cx + cw // 2, cy + ch // 2, 12)
     n = 6
@@ -202,6 +235,11 @@ def _motif(img, motif, st, w, h, seed=1):
                 d.line([(nx, ny), (mx, my)], fill=b + (70,), width=2)
         for nx, ny in nodes:
             d.ellipse([nx - w // 110, ny - w // 110, nx + w // 110, ny + w // 110], fill=a)
+    elif motif == "rocket":
+        _rocket(d, st, int(w * 0.74), int(h * 0.56), w // 10)
+        _chart(d, st, int(w * 0.30), int(h * 0.75), int(w * 0.32), int(h * 0.10))
+    elif motif == "trophy":
+        _trophy(d, st, int(w * 0.74), int(h * 0.55), w // 8)
     else:
         _chart(d, st, int(w * 0.70), int(h * 0.60), int(w * 0.36), int(h * 0.16))
     return img
@@ -217,16 +255,19 @@ def _badge(d, x, y, text, a, w):
     return y + w * 0.055
 
 
-def _headline(d, title, x, y, max_w, w, max_lines=4, base=0.085):
+def _headline(d, title, x, y, max_w, w, max_lines=4, base=0.085, max_bottom=None):
     size = int(w * base)
-    while size > int(w * 0.05):
+    while size > int(w * 0.038):
         f = load_font(size)
         lines = _wrap(d, title, f, max_w)
-        if len(lines) <= max_lines:
+        step = f.getbbox("Агj")[3] + w * 0.016
+        fits_lines = len(lines) <= max_lines
+        fits_height = max_bottom is None or (y + len(lines) * step) <= max_bottom
+        if fits_lines and fits_height:
             break
         size = int(size * 0.92)
     f = load_font(size)
-    lines = _wrap(d, title, f, max_w)[:max_lines]
+    lines = _wrap(d, title, f, max_w)
     step = f.getbbox("Агj")[3] + w * 0.016
     for line in lines:
         d.text((x + 4, y + 5), line, font=f, fill=(0, 0, 0, 190))
@@ -258,7 +299,7 @@ def _layout_hero(img, title, st, w, h, badge, cta, wm, seed):
     d = ImageDraw.Draw(img)
     m = int(w * 0.07)
     y = _badge(d, m, int(h * 0.05), badge or st["label"], st["a"], w) + h * 0.055
-    y, _ = _headline(d, title, m, y, int(w * 0.86), w)
+    y, _ = _headline(d, title, m, y, int(w * 0.86), w, max_bottom=h * 0.55)
     d.line([(m, y + h * 0.012), (m + w * 0.13, y + h * 0.012)],
            fill=st["a"] + (255,), width=max(4, w // 180))
     if cta:
@@ -272,7 +313,7 @@ def _layout_phone(img, title, st, w, h, badge, cta, wm, seed):
     d = ImageDraw.Draw(img)
     m = int(w * 0.07)
     y = _badge(d, m, int(h * 0.05), badge or st["label"], st["a"], w) + h * 0.055
-    y, _ = _headline(d, title, m, y, int(w * 0.52), w, max_lines=5, base=0.075)
+    y, _ = _headline(d, title, m, y, int(w * 0.52), w, max_lines=6, base=0.075, max_bottom=h * 0.60)
     d.line([(m, y + h * 0.012), (m + w * 0.13, y + h * 0.012)],
            fill=st["a"] + (255,), width=max(4, w // 180))
     pw = int(w * 0.47)
@@ -289,7 +330,7 @@ def _layout_stat(img, title, st, w, h, badge, cta, wm, seed):
     d = ImageDraw.Draw(img)
     m = int(w * 0.07)
     y = _badge(d, m, int(h * 0.045), badge or st["label"], st["a"], w) + h * 0.05
-    y, _ = _headline(d, title, m, y, int(w * 0.86), w, max_lines=3, base=0.072)
+    y, _ = _headline(d, title, m, y, int(w * 0.86), w, max_lines=3, base=0.072, max_bottom=h * 0.36)
     stats = ["+27 008 ₽", "×2 за месяц", "0 ₽ вложений", "+1 340 подписчиков",
              "30 минут в день", "×3 доход"]
     big = stats[rnd.randrange(len(stats))]
@@ -323,7 +364,7 @@ def _layout_checklist(img, title, st, w, h, badge, cta, wm, seed):
     d = ImageDraw.Draw(img)
     m = int(w * 0.07)
     y = _badge(d, m, int(h * 0.05), badge or st["label"], st["a"], w) + h * 0.055
-    y, _ = _headline(d, title, m, y, int(w * 0.86), w, max_lines=4, base=0.080)
+    y, _ = _headline(d, title, m, y, int(w * 0.86), w, max_lines=4, base=0.078, max_bottom=h * 0.34)
     d.line([(m, y + h * 0.012), (m + w * 0.13, y + h * 0.012)],
            fill=st["a"] + (255,), width=max(4, w // 180))
     y += h * 0.045
@@ -361,6 +402,8 @@ def make_poster(title, theme, path, size=(1080, 1350), badge=None, cta=None,
     st = {"a": pal["a"], "b": pal["b"], "g1": pal["g1"], "g2": pal["g2"]}
     st["label"] = THEME_LABEL.get(theme, "БИЗНЕС • СТАРТ")
     st["motif"] = THEME_MOTIF.get(theme, "chart")
+    if rnd.random() < 0.45:
+        st["motif"] = rnd.choice(EXTRA_MOTIFS)
     if layout is None:
         li = rnd.randrange(len(LAYOUTS))
     else:
@@ -378,6 +421,21 @@ def make_poster(title, theme, path, size=(1080, 1350), badge=None, cta=None,
     rnd_shots = [(rnd.randrange(w), rnd.randrange(h), w // 6, st["b"], 20) for _ in range(2)]
     for sx, sy, sr, sc, sa in rnd_shots:
         img = _glow(img, sx, sy, sr, sc, sa, w // 12)
+
+    from PIL import ImageDraw as _ID
+    dd = _ID.Draw(img)
+    style = rnd.randrange(3)
+    if style == 0:
+        for k in range(2):
+            r0 = int(w * (0.55 + k * 0.22))
+            dd.ellipse([w - r0 - int(w * 0.06), int(h * 0.10) - r0 // 2,
+                        w - r0 + int(w * 0.06) + r0, int(h * 0.10) + r0 // 2 + r0],
+                       outline=st["a"] + (40 + k * 30,), width=max(2, w // 350))
+    elif style == 1:
+        step = w // 18
+        for gx in range(w // 20, w, step * 2):
+            for gy in range(h // 12, int(h * 0.35), step * 2):
+                dd.ellipse([gx, gy, gx + w // 300, gy + w // 300], fill=st["b"] + (70,))
 
     img = LAYOUTS[li](img, title, st, w, h, badge, cta, watermark, s)
     img.convert("RGB").save(path, "JPEG", quality=92)

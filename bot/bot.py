@@ -47,6 +47,43 @@ SCHEMES = [
 ]
 
 
+BRAND_NAME = "PROFIT ENGINE"
+BRAND_BOT_NAME = "PROFIT ENGINE — Контент-машина"
+BRAND_BOT_DESC = ("Канал на автопилоте: посты, Shorts и схемы заработка каждый день. "
+                  "Бесплатные гайды, партнёрка 30%, подписка в Stars.")
+BRAND_COMMANDS = [
+    {"command": "start", "description": "Презентация контент-машины"},
+    {"command": "guides", "description": "Бесплатные гайды по заработку"},
+    {"command": "schemes", "description": "Схема дня — заработок"},
+    {"command": "partner", "description": "Партнёрская программа 30%"},
+    {"command": "subscribe", "description": "Оплатить подписку Stars"},
+    {"command": "deploy", "description": "Собрать машину себе (для подписчиков)"},
+]
+
+GUIDES = [
+    {"title": "🎁 Гайд №1 — Контент-машина за вечер",
+     "text": "🎁 <b>Гайд: своя контент-машина за один вечер</b>\n\n"
+             "1️⃣ Создай телеграм-канал и бота у @BotFather, сохрани токен\n"
+             "2️⃣ Сделай fork репозитория контент-машины (ссылку даёт владелец)\n"
+             "3️⃣ Settings → Secrets: добавь TG_BOT_TOKEN и TG_CHAT_ID\n"
+             "4️⃣ Включи Actions — и через 30 минут в канале первый пост с постером\n"
+             "5️⃣ Дальше каждый день: посты, Shorts с озвучкой, кнопки, партнёрские ссылки\n\n"
+             "💰 Вложения: 0 ₽. Всё считается на бесплатных GitHub Actions.\n"
+             "Владелец канала тратит 30 минут в неделю — машина делает остальное."},
+    {"title": "🎁 Гайд №2 — Первые деньги за 48 часов",
+     "text": "🎁 <b>Гайд: первые деньги за 48 часов</b>\n\n"
+             "День 1:\n"
+             "• Запусти контент-машину под свой канал (см. /deploy)\n"
+             "• Зайди в 5 чатов по теме «заработок/ИИ» и поделись лучшим постом\n"
+             "• Включи кнопку «Партнёрка» под каждым постом\n\n"
+             "День 2:\n"
+             "• Повтори: 5 чатов, 5 постов\n"
+             "• Предложи знакомым «канал на автопилоте под ключ» за 3000–10000 ₽\n"
+             "• Каждый, кто оформит подписку по твоей ссылке — твои 30%\n\n"
+             "🔥 Схемы 1–5 целиком: команда /schemes"},
+]
+
+
 def load_cfg():
     with open(os.path.join(ROOT, "brain", "topics.yaml"), encoding="utf-8") as f:
         cfg = yaml.safe_load(f).get("config", {})
@@ -179,6 +216,14 @@ def handle_update(update, token, send):
             pass
         return
 
+    if data == "guide" or text.startswith("/guides"):
+        for g in GUIDES:
+            send(chat_id, g["text"],
+                 kb([[{"text": "📢 Открыть канал", "url": channel}],
+                     [{"text": "💰 Схема дня", "callback": "scheme"},
+                      {"text": "⭐ Подписка", "callback": "subscribe"}]]))
+        return
+
     if data == "scheme" or text.startswith("/schemes"):
         sc = SCHEMES[(int(time.time() // 86400)) % len(SCHEMES)]
         body = "💰 <b>" + sc["title"] + "</b>\n\n" + "\n".join(
@@ -261,6 +306,7 @@ def handle_update(update, token, send):
              [{"text": "📢 Открыть канал", "url": channel}],
              [{"text": "⭐ Подписка — " + price, "callback": "subscribe"},
               {"text": "🤝 Партнёрка", "callback": "partner"}],
+             [{"text": "🎁 Бесплатный гайд", "callback": "guide"}],
              [{"text": "💰 Схема дня — заработок", "callback": "scheme"}],
              [{"text": "🛠 Хочу себе такое", "callback": "deploy"}],
              [{"text": "📣 Поделиться ботом",
@@ -282,6 +328,14 @@ def main():
             params["reply_markup"] = markup
         api(token, "sendMessage", **params)
         print("-> отправлено", chat_id)
+
+    for m, params in (("setMyName", {"name": BRAND_BOT_NAME}),
+                      ("setMyDescription", {"description": BRAND_BOT_DESC}),
+                      ("setMyCommands", {"commands": BRAND_COMMANDS})):
+        try:
+            api(token, m, **params)
+        except Exception as e:
+            print("branding:", m, str(e)[:80])
 
     me = api(token, "getMe")
     print("Бот:", me.get("result", {}).get("username"))
