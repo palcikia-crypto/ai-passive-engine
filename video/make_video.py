@@ -81,7 +81,7 @@ def image_prompts(title, scenes):
         "сцене, конкретные предметы и действия, без текста на картинке. "
         "Верни СТРОГО JSON-массив из " + str(len(scenes)) + " строк.\n\n"
         "Тема видео: " + title + "\nСцены:\n" + texts)
-    for attempt in range(2):
+    for attempt in range(3):
         try:
             raw = pollinations_text(prompt)
             m = re.search(r"\[.*\]", raw, re.S)
@@ -90,7 +90,7 @@ def image_prompts(title, scenes):
                 return [re.sub(r"\s+", " ", str(x)).strip()[:400] for x in arr[:len(scenes)]]
         except Exception as e:
             print("Планировщик промптов, попытка", attempt + 1, ":", str(e)[:100])
-            time.sleep(3)
+            time.sleep(15)
     base = title + STYLE
     return [base + ", " + SHOT_STYLES[i % len(SHOT_STYLES)] for i in range(len(scenes))]
 
@@ -240,6 +240,7 @@ def audio_duration(path):
 
 
 def make_voice(ffmpeg, text, preferred, path):
+    """preferred может обновляться между сценами: голос "липнет" к первому удачному."""
     for voice in [preferred] + [v for v in VOICES if v != preferred]:
         for attempt in range(3):
             try:
@@ -324,7 +325,7 @@ def main():
     prompts = image_prompts(title, scenes)
 
     files = []
-    voice_used = None
+    voice_used = args.voice
     for i, (scene, prompt) in enumerate(zip(scenes, prompts)):
         print("Сцена", i + 1, "/", count)
         bg = os.path.join(work, "bg_%d.jpg" % i)
@@ -336,7 +337,7 @@ def main():
         compose_scene(bg, frame, title, scene, is_first=(i == 0))
         print("  фон:", src)
 
-        voice_used = make_voice(ffmpeg, scene, args.voice, audio)
+        voice_used = make_voice(ffmpeg, scene, voice_used, audio)
         print("  голос:", voice_used)
         dur = audio_duration(audio) + 0.7
         build_scene(ffmpeg, frame, audio, dur, part, size)
