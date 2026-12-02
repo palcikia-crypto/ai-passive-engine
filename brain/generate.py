@@ -23,6 +23,7 @@ MODELS = [
     "@cf/meta/llama-3.2-3b-instruct",
 ]
 API = "https://api.cloudflare.com/client/v4/accounts/{}/ai/run/{}"
+POLLINATIONS = "https://text.pollinations.ai/openai"
 
 SYSTEM = (
     "Ты автор Telegram-канала про ИИ, автоматизацию и пассивный доход. "
@@ -53,6 +54,39 @@ def load_state():
 def save_state(state):
     with open(STATE_PATH, "w", encoding="utf-8") as f:
         json.dump(state, f, ensure_ascii=False, indent=2)
+
+
+def pollinations(topic):
+    body = json.dumps({
+        "model": "openai",
+        "messages": [
+            {"role": "system", "content": SYSTEM},
+            {"role": "user", "content": "Напиши пост на тему: " + topic},
+        ],
+    }).encode()
+    req = urllib.request.Request(
+        POLLINATIONS, data=body,
+        headers={"Content-Type": "application/json"}, method="POST")
+    with urllib.request.urlopen(req, timeout=120) as r:
+        data = json.loads(r.read().decode())
+    text = ""
+    if isinstance(data, dict):
+        text = (data.get("choices", [{}])[0].get("message", {}).get("content")
+                or data.get("text") or "")
+    if not text.strip():
+        raise RuntimeError("pollinations: empty response")
+    return "pollinations/openai", text.strip()
+
+
+def generate(topic):
+    acc = os.environ.get("CLOUDFLARE_ACCOUNT_ID")
+    token = os.environ.get("CLOUDFLARE_API_TOKEN")
+    if acc and token:
+        try:
+            return workers_ai(acc, token, topic)
+        except Exception as e:
+            print("Workers AI недоступен:", e)
+    return pollinations(topic)
 
 
 def workers_ai(acc, token, topic):
@@ -102,11 +136,7 @@ def main():
         text = ("[DRY RUN] Пост на тему: " + topic +
                 "\n\nЗдесь будет сгенерированный текст от Workers AI.")
     else:
-        acc = os.environ.get("CLOUDFLARE_ACCOUNT_ID")
-        token = os.environ.get("CLOUDFLARE_API_TOKEN")
-        if not acc or not token:
-            sys.exit("Нет секретов CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_API_TOKEN")
-        model, text = workers_ai(acc, token, topic)
+        model, text = generate(topic)
         print("model:", model)
 
     if footer and footer not in text:
@@ -116,8 +146,9 @@ def main():
     post = "# " + topic + "\n\n" + text + "\n"
     with open(os.path.join(OUT_DIR, "post.md"), "w", encoding="utf-8") as f:
         f.write(post)
+    provider = model.split("/")[0] if not args.dry_run else "dry-run"
     with open(os.path.join(OUT_DIR, "meta.txt"), "w", encoding="utf-8") as f:
-        f.write("date: " + today + "\ntopic: " + topic + "\n")
+        f.write("date: " + today + "\ntopic: " + topic + "\nprovider: " + provider + "\n")
 
     if not args.dry_run:
         state["index"] += 1
